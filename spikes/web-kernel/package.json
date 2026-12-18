@@ -1,0 +1,28 @@
+{
+	"name": "zoo-web-spike",
+	"displayName": "Zoo web kernel spike",
+	"publisher": "zoo-spike",
+	"version": "0.0.1",
+	"private": true,
+	"engines": { "vscode": "^1.90.0" },
+	"browser": "./dist/extension.js",
+	"activationEvents": ["onStartupFinished"],
+	"contributes": {
+		"commands": [
+			{ "command": "zooSpike.startTask", "title": "Zoo Spike: Start task" },
+			{ "command": "zooSpike.approve", "title": "Zoo Spike: Approve pending tool" },
+			{ "command": "zooSpike.dumpJournal", "title": "Zoo Spike: Dump journal" },
+			{ "command": "zooSpike.setSecret", "title": "Zoo Spike: Set secret" }
+		]
+	},
+	"scripts": {
+		"build": "node build.mjs",
+		"serve": "vscode-test-web --browserType=none --coi --port 3000 --extensionDevelopmentPath=. ./workspace"
+	},
+	"dependencies": {
+		"@vscode/test-web": "0.0.81",
+		"esbuild": "0.28.2",
+		"idb": "8.0.4",
+		"just-bash": "3.6.4"
+	}
+}

@@ -1,0 +1,22 @@
+--- a/node_modules/@workflow/core/dist/runtime/get-port-lazy.js
++++ b/node_modules/@workflow/core/dist/runtime/get-port-lazy.js
+@@ -47,6 +47,9 @@
+     if (envPort !== undefined) {
+         return envPort;
+     }
++    if (portState.noPortUntil !== undefined && Date.now() < portState.noPortUntil) {
++        return undefined;
++    }
+     if (!portState.getPort) {
+         portState.getPort = loadGetPort();
+     }
+@@ -61,6 +64,9 @@
+         if (typeof port === 'number') {
+             portState.cachedPort = port;
+         }
++        else {
++            portState.noPortUntil = Date.now() + 5000;
++        }
+         return port;
+     })
+         .finally(() => {

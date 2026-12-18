@@ -1,0 +1,53 @@
+[
+  {
+    "id": "E8",
+    "name": "two extensions in one process, each with its own world",
+    "recordedAt": "2026-12-17T18:49:20.649Z",
+    "handlerLog": [
+      "handler of other-extension received a delivery"
+    ],
+    "result": {
+      "globalWorldIsOther": false,
+      "runStoredInZooDb": false,
+      "runStoredInOtherDb": true
+    }
+  },
+  {
+    "id": "M1",
+    "name": "memory of the Workflow SDK engine in plain Node",
+    "recordedAt": "2026-12-17T18:49:20.650Z",
+    "node": "v22.23.4",
+    "rows": [
+      {
+        "state": "bare node",
+        "rssMb": 40,
+        "heapUsedMb": 3,
+        "externalMb": 1
+      },
+      {
+        "state": "SDK modules loaded",
+        "rssMb": 140,
+        "heapUsedMb": 43,
+        "externalMb": 4
+      },
+      {
+        "state": "world started",
+        "rssMb": 144,
+        "heapUsedMb": 46,
+        "externalMb": 5
+      },
+      {
+        "state": "5 runs waiting on hooks",
+        "rssMb": 152,
+        "heapUsedMb": 51,
+        "externalMb": 4
+      },
+      {
+        "state": "5 runs completed",
+        "rssMb": 155,
+        "heapUsedMb": 54,
+        "externalMb": 4
+      }
+    ]
+  }
+]

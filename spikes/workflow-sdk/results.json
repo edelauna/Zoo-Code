@@ -1,0 +1,291 @@
+[
+  {
+    "name": "E1 environment",
+    "pass": true,
+    "detail": {
+      "node": "v22.23.4",
+      "nodeSqlite": "ok"
+    }
+  },
+  {
+    "name": "E2 happy path + token streaming",
+    "pass": true,
+    "detail": {
+      "bootMs": 592,
+      "runMs": 1823,
+      "hostCpuMs": {
+        "user": 559,
+        "system": 148
+      },
+      "result": {
+        "approval": {
+          "approved": true,
+          "via": "direct:57077"
+        },
+        "toolResult": "wrote hello.txt",
+        "final": "Done. The file exists."
+      },
+      "turn1TokensReceived": 5,
+      "turn1TokensReceivedBeforeStepEnded": 4,
+      "tokenLagMs": {
+        "min": 1,
+        "max": 4
+      },
+      "root": "/var/folders/zt/hpd24lyj03ncxt_hy_rb5kp40000gp/T/zoo-wf-spike-fXvF6w",
+      "timeline": [
+        "+0ms runner:start-called",
+        "+10ms handler@A",
+        "+1103ms llm1-start@A",
+        "+1414ms llm1-end@A",
+        "+1426ms runner:hook-registered",
+        "+1431ms handler@A",
+        "+1432ms runner:approved",
+        "+1440ms tool-start@A",
+        "+1440ms tool-done@A",
+        "+1447ms llm2-start@A",
+        "+1815ms llm2-end@A",
+        "+1823ms runner:result-received"
+      ],
+      "llmCalls": [
+        "turn1@A",
+        "turn2@A"
+      ],
+      "toolExecutions": [
+        "start@A",
+        "done@A"
+      ],
+      "handlerInvocations": [
+        [
+          "A",
+          2
+        ]
+      ]
+    }
+  },
+  {
+    "name": "E3/E4 approval sent from window B, route=direct",
+    "pass": true,
+    "detail": {
+      "reply": {
+        "ok": true
+      },
+      "approvalVia": "direct:57317",
+      "toolRanOnOwner": false,
+      "root": "/var/folders/zt/hpd24lyj03ncxt_hy_rb5kp40000gp/T/zoo-wf-spike-5Pqgyt",
+      "timeline": [
+        "+0ms handler@A",
+        "+1123ms llm1-start@A",
+        "+1435ms llm1-end@A",
+        "+1471ms handler@B",
+        "+2547ms tool-start@B",
+        "+2548ms tool-done@B",
+        "+2552ms llm2-start@B",
+        "+2925ms llm2-end@B"
+      ],
+      "llmCalls": [
+        "turn1@A",
+        "turn2@B"
+      ],
+      "toolExecutions": [
+        "start@B",
+        "done@B"
+      ],
+      "handlerInvocations": [
+        [
+          "A",
+          1
+        ],
+        [
+          "B",
+          1
+        ]
+      ]
+    }
+  },
+  {
+    "name": "E3/E4 approval sent from window B, route=owner",
+    "pass": true,
+    "detail": {
+      "reply": {
+        "ok": true,
+        "ownerPid": 57693
+      },
+      "approvalVia": "owner:57694",
+      "toolRanOnOwner": true,
+      "root": "/var/folders/zt/hpd24lyj03ncxt_hy_rb5kp40000gp/T/zoo-wf-spike-7yKTv1",
+      "timeline": [
+        "+0ms handler@A",
+        "+952ms llm1-start@A",
+        "+1264ms llm1-end@A",
+        "+1315ms handler@A",
+        "+1324ms tool-start@A",
+        "+1324ms tool-done@A",
+        "+1329ms llm2-start@A",
+        "+1700ms llm2-end@A"
+      ],
+      "llmCalls": [
+        "turn1@A",
+        "turn2@A"
+      ],
+      "toolExecutions": [
+        "start@A",
+        "done@A"
+      ],
+      "handlerInvocations": [
+        [
+          "A",
+          2
+        ]
+      ]
+    }
+  },
+  {
+    "name": "E5 crash inside tool step, recovery by window B",
+    "pass": true,
+    "detail": {
+      "aExit": {
+        "code": null,
+        "signal": "SIGKILL"
+      },
+      "statusBefore": {
+        "status": "running"
+      },
+      "recovery": {
+        "recovered": true
+      },
+      "recoverMs": 1445,
+      "result": {
+        "approval": {
+          "approved": true,
+          "via": "direct:57996"
+        },
+        "toolResult": "wrote hello.txt",
+        "final": "Done. The file exists."
+      },
+      "root": "/var/folders/zt/hpd24lyj03ncxt_hy_rb5kp40000gp/T/zoo-wf-spike-bjp9in",
+      "timeline": [
+        "+0ms handler@A",
+        "+1758ms llm1-start@A",
+        "+2069ms llm1-end@A",
+        "+2137ms handler@A",
+        "+2145ms tool-start@A",
+        "+2586ms handler@B",
+        "+3634ms tool-start@B",
+        "+3634ms tool-done@B",
+        "+3641ms llm2-start@B",
+        "+4017ms llm2-end@B"
+      ],
+      "llmCalls": [
+        "turn1@A",
+        "turn2@B"
+      ],
+      "toolExecutions": [
+        "start@A",
+        "start@B",
+        "done@B"
+      ],
+      "handlerInvocations": [
+        [
+          "A",
+          2
+        ],
+        [
+          "B",
+          1
+        ]
+      ]
+    }
+  },
+  {
+    "name": "E6 lease refused while owner is alive",
+    "pass": true,
+    "detail": {
+      "bLease": {
+        "owned": false
+      },
+      "bRecover": {
+        "recovered": false,
+        "reason": "lease held by a live host"
+      },
+      "root": "/var/folders/zt/hpd24lyj03ncxt_hy_rb5kp40000gp/T/zoo-wf-spike-qoKG24",
+      "timeline": [
+        "+0ms handler@A",
+        "+1148ms llm1-start@A",
+        "+1458ms llm1-end@A",
+        "+1528ms handler@A",
+        "+1535ms tool-start@A",
+        "+1536ms tool-done@A",
+        "+1542ms llm2-start@A",
+        "+1909ms llm2-end@A"
+      ],
+      "llmCalls": [
+        "turn1@A",
+        "turn2@A"
+      ],
+      "toolExecutions": [
+        "start@A",
+        "done@A"
+      ],
+      "handlerInvocations": [
+        [
+          "A",
+          2
+        ]
+      ]
+    }
+  },
+  {
+    "name": "E7 default startup recovery while owner is alive (hazard witness)",
+    "pass": true,
+    "detail": {
+      "toolStarts": 4,
+      "doubleExecution": true,
+      "root": "/var/folders/zt/hpd24lyj03ncxt_hy_rb5kp40000gp/T/zoo-wf-spike-Myzxrm",
+      "timeline": [
+        "+0ms handler@A",
+        "+950ms llm1-start@A",
+        "+1261ms llm1-end@A",
+        "+1324ms handler@A",
+        "+1332ms tool-start@A",
+        "+1796ms handler@B",
+        "+2652ms tool-start@B",
+        "+4332ms tool-done@A",
+        "+5335ms handler@A",
+        "+5344ms tool-start@A",
+        "+5653ms tool-done@B",
+        "+6664ms handler@B",
+        "+6673ms tool-start@B",
+        "+8345ms tool-done@A",
+        "+9349ms handler@A",
+        "+9675ms tool-done@B",
+        "+11286ms llm2-start@B",
+        "+11663ms llm2-end@B",
+        "+11854ms handler@A"
+      ],
+      "llmCalls": [
+        "turn1@A",
+        "turn2@B"
+      ],
+      "toolExecutions": [
+        "start@A",
+        "start@B",
+        "done@A",
+        "start@A",
+        "done@B",
+        "start@B",
+        "done@A",
+        "done@B"
+      ],
+      "handlerInvocations": [
+        [
+          "A",
+          5
+        ],
+        [
+          "B",
+          2
+        ]
+      ]
+    }
+  }
+]

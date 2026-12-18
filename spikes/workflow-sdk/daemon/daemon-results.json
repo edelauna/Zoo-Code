@@ -1,0 +1,122 @@
+[
+  {
+    "name": "D1 four windows start at once",
+    "pass": true,
+    "detail": {
+      "daemonPids": [
+        38471
+      ],
+      "lockLosers": 3
+    }
+  },
+  {
+    "name": "D2 two windows share one task, window B approves",
+    "pass": true,
+    "detail": {
+      "sameDaemon": true,
+      "chatStateIdenticalInBothWindows": true,
+      "turnMs": 3243,
+      "deltasSeenByB": 8,
+      "toolExecutions": [
+        "start",
+        "done"
+      ],
+      "sessionsListed": 1,
+      "daemonRssMb": 178,
+      "daemonExitedWhenIdle": true,
+      "registrationRemoved": true,
+      "finalText": "I will use a tool.[write_to_file: completed] Done: wrote hello.txt."
+    }
+  },
+  {
+    "name": "D4 client tool runs in the window that contributed it",
+    "pass": true,
+    "detail": {
+      "contributor": {
+        "kind": "client",
+        "clientId": "window-A"
+      },
+      "completionFromWindowBRejected": true,
+      "finalText": "I will use a tool.[zoo_showDiff: completed] Done: diff shown."
+    }
+  },
+  {
+    "name": "D5 owner window disconnects during its client tool",
+    "pass": true,
+    "detail": {
+      "contributor": {
+        "kind": "client",
+        "clientId": "window-A"
+      },
+      "failureResult": {
+        "success": false,
+        "pastTenseMessage": "Client disconnected",
+        "error": {
+          "message": "client disconnected",
+          "code": "cancelled"
+        }
+      },
+      "finalText": "I will use a tool.[zoo_showDiff: completed] The tool failed: client disconnected."
+    }
+  },
+  {
+    "name": "D6 daemon killed inside a tool step, next window restarts it",
+    "pass": true,
+    "detail": {
+      "firstDaemon": 41891,
+      "secondDaemon": 42517,
+      "recoveryMs": 5836,
+      "llmCalls": [
+        "turn1",
+        "turn2"
+      ],
+      "toolExecutions": [
+        "start",
+        "start",
+        "done"
+      ],
+      "finalText": "I will use a tool.[write_to_file: completed] Done: wrote hello.txt."
+    }
+  },
+  {
+    "name": "D8 memory: one daemon versus one window client",
+    "pass": true,
+    "detail": {
+      "windowClientAddsMb": 22,
+      "idleDaemonMb": 171
+    }
+  },
+  {
+    "name": "D9 two workspaces run turns at the same time in one daemon",
+    "pass": true,
+    "detail": {
+      "fileA": "hello from ahp-session:/8f90a367-7cbf-47c8-822c-6afedf1920e8",
+      "fileB": "hello from ahp-session:/281f0f56-06a4-4a2e-a56a-9d6f35893372",
+      "sameDaemon": true
+    }
+  },
+  {
+    "name": "D10 stdio MCP servers per workspace, started with the window's environment",
+    "pass": true,
+    "detail": {
+      "checks": {
+        "sameWorkspaceSharesInstance": true,
+        "otherWorkspaceGetsOwnInstance": true,
+        "cwdIsSessionWorkspace": true,
+        "pathFromStartingWindow": true,
+        "envVarFromWindow": true,
+        "daemonEnvNotInherited": true,
+        "sharedServerIsOneInstance": true,
+        "untrustedSessionRefused": true,
+        "wellBehavedServersExitWithDaemon": true,
+        "stubbornServerSurvivesDaemonKill": true,
+        "stubbornServerReapedOnNextStart": true,
+        "newDaemonStarted": true
+      },
+      "windowBSawEnvFrom": {
+        "pathHead": "/zoo-marker-A",
+        "token": "token-A"
+      }
+    }
+  }
+]

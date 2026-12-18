@@ -1,0 +1,22 @@
+const mb = (n) => Math.round(n / 1048576)
+const snap = (label) => { global.gc?.(); const m = process.memoryUsage(); console.log(label.padEnd(28), "rss", mb(m.rss), "heapUsed", mb(m.heapUsed), "external", mb(m.external)) }
+snap("bare node")
+const { createWorld } = await import("@workflow/world-local")
+const { setWorld } = await import("@workflow/core/runtime")
+const api = await import("workflow/api")
+snap("SDK modules loaded")
+const { mkdtempSync } = await import("node:fs"); const { tmpdir } = await import("node:os"); const { join } = await import("node:path"); const { pathToFileURL } = await import("node:url")
+const root = mkdtempSync(join(tmpdir(), "zoo-mem-"))
+const world = createWorld({ dataDir: join(root, "data"), recoverActiveRuns: false })
+const bundle = import(pathToFileURL(join(process.cwd(), ".build/combined.mjs")).href).then((m) => m.POST)
+world.registerHandler("__wkf_workflow_", async (r) => (await bundle)(r))
+await world.start(); setWorld(world)
+snap("world started")
+const runs = []
+for (let i = 0; i < 5; i++) runs.push(await api.start({ workflowId: "workflow//./workflows/agent-turn//agentTurn" }, [{ taskId: "m" + i, workspace: root }]))
+for (const r of runs) { for (let k = 0; k < 100; k++) { try { await api.getHookByToken(`approve:${r.runId ? "m" + runs.indexOf(r) : ""}:call_1`); break } catch { await new Promise(s => setTimeout(s, 50)) } } }
+snap("5 runs waiting on hooks")
+for (let i = 0; i < 5; i++) await api.resumeHook(`approve:m${i}:call_1`, { approved: true, via: "mem" })
+await Promise.all(runs.map((r) => r.returnValue))
+snap("5 runs completed")
+process.exit(0)
