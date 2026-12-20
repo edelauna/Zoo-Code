@@ -18,6 +18,7 @@ import {
 	DeltaRejectedError,
 	mergeHistoryDelta,
 	OwnershipRejectedError,
+	recordEngine,
 } from "./taskStoreConcurrency"
 
 export { assertValidTransition, type HistoryItemStatus } from "./taskLifecycle"
@@ -1054,7 +1055,7 @@ export class TaskHistoryStore {
 			if (disk.kind !== "found") {
 				return this.settleSkippedAutoTitle(taskId, disk)
 			}
-			if (disk.item.autoTitle || !title) {
+			if (disk.item.autoTitle || !title || recordEngine(disk.item) !== this.writer) {
 				return this.settleSkippedAutoTitle(taskId, disk)
 			}
 
@@ -1068,7 +1069,12 @@ export class TaskHistoryStore {
 					{
 						merge: (existing) => {
 							const current = existing as Partial<HistoryItem> | null
-							if (!current || current.id !== taskId || current.autoTitle) {
+							if (
+								!current ||
+								current.id !== taskId ||
+								current.autoTitle ||
+								recordEngine(current) !== this.writer
+							) {
 								throw Object.assign(new Error("auto title skipped"), { [skipped]: true })
 							}
 							persisted = { ...(current as HistoryItem), autoTitle: title }
@@ -1109,7 +1115,7 @@ export class TaskHistoryStore {
 	private settleSkippedAutoTitle(taskId: string, disk: AutoTitleDiskRead): { applied: false; item?: HistoryItem } {
 		switch (disk.kind) {
 			case "found":
-				this.cacheAutoTitle(disk.item)
+				if (recordEngine(disk.item) === this.writer) this.cacheAutoTitle(disk.item)
 				return { applied: false, item: disk.item }
 			case "missing":
 				this.cache.delete(taskId)
@@ -1289,6 +1295,8 @@ export class TaskHistoryStore {
 							)
 						}
 						const disk = existing as HistoryItem
+						const owner = recordEngine(disk)
+						if (owner !== this.writer) throw new OwnershipRejectedError(taskId, owner, this.writer)
 						authoritative = settleRejectedCreateSubtaskAction(disk, expectedActionId)
 						return authoritative
 					},

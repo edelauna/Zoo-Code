@@ -328,12 +328,74 @@ describe("TaskHistoryStore real cross-host locking", () => {
 		}
 	})
 
+	it.each(["legacy", "kernel"] as const)(
+		"checks the locked owner %s for a title and action settlement",
+		async (engine) => {
+			const storagePath = await fs.mkdtemp(path.join(os.tmpdir(), "task-history-direct-owner-"))
+			const store = new TaskHistoryStore(storagePath, { writer: "legacy" })
+			try {
+				const action = createAction("action", "create child")
+				const itemWithAction = { ...item("direct-writes"), pendingAction: action }
+				await store.upsert(itemWithAction)
+				const file = path.join(storagePath, "tasks", itemWithAction.id, "history_item.json")
+				const disk = { ...itemWithAction, engine }
+				const persisted = JSON.stringify(disk)
+				await fs.writeFile(file, persisted)
+
+				const title = await store.setAutoTitleIfAbsent(itemWithAction.id, "Generated")
+				expect(title.applied).toBe(engine === "legacy")
+				if (engine === "kernel") {
+					await expect(
+						store.clearPendingActionIfMatching(itemWithAction.id, action.actionId),
+					).rejects.toThrow("rejected a write")
+					expect(await fs.readFile(file, "utf8")).toBe(persisted)
+					expect(store.get(itemWithAction.id)?.pendingAction).toEqual(action)
+				} else {
+					await expect(
+						store.clearPendingActionIfMatching(itemWithAction.id, action.actionId),
+					).resolves.toMatchObject({
+						autoTitle: "Generated",
+						engine,
+					})
+					expect(store.get(itemWithAction.id)?.pendingAction).toBeUndefined()
+				}
+			} finally {
+				store.dispose()
+				await fs.rm(storagePath, { recursive: true, force: true })
+			}
+		},
+	)
+
+	it("skips a title when a peer changes ownership after the initial read", async () => {
+		const storagePath = await fs.mkdtemp(path.join(os.tmpdir(), "task-history-title-owner-cut-"))
+		const store = new TaskHistoryStore(storagePath, { writer: "legacy" })
+		try {
+			const task = item("title-owner-cut")
+			await store.upsert(task)
+			const file = path.join(storagePath, "tasks", task.id, "history_item.json")
+			const readTitleRecord = store["readTaskFileForAutoTitle"].bind(store)
+			const foreign = JSON.stringify({ ...task, engine: "kernel" })
+			store["readTaskFileForAutoTitle"] = async (taskId) => {
+				const disk = await readTitleRecord(taskId)
+				await fs.writeFile(file, foreign)
+				return disk
+			}
+
+			await expect(store.setAutoTitleIfAbsent(task.id, "Generated")).resolves.toMatchObject({ applied: false })
+			expect(await fs.readFile(file, "utf8")).toBe(foreign)
+			expect(store.get(task.id)?.engine).toBe("legacy")
+		} finally {
+			store.dispose()
+			await fs.rm(storagePath, { recursive: true, force: true })
+		}
+	})
+
 	it("preserves a recovered record instead of overwriting it during legacy migration", async () => {
 		const storagePath = await fs.mkdtemp(path.join(os.tmpdir(), "task-history-migrate-"))
 		const store = new TaskHistoryStore(storagePath, { writer: "legacy" })
 		try {
 			const legacy = item("migrated")
-			const committed = { ...legacy, task: "committed newer task", totalCost: 7 }
+			const committed = { ...legacy, task: "committed newer task", totalCost: 7, engine: "kernel" }
 			const taskDir = path.join(storagePath, "tasks", legacy.id)
 			await fs.mkdir(taskDir, { recursive: true })
 			await fs.writeFile(path.join(taskDir, ".history_item.json.bak_1.tmp"), JSON.stringify(committed))
