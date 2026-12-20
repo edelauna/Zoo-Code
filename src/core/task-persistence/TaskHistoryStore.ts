@@ -1149,6 +1149,22 @@ export class TaskHistoryStore {
 	}
 
 	/**
+	 * Check both disk owners before starting a pair operation. A peer can
+	 * still change ownership later. The locked merge is authoritative.
+	 */
+	public async assertPairOwnership(firstId: string, secondId: string): Promise<void> {
+		const diskRecords = await Promise.all([this.readTaskFile(firstId), this.readTaskFile(secondId)])
+		for (const [index, taskId] of [firstId, secondId].entries()) {
+			const disk = diskRecords[index]
+			if (disk?.id !== taskId) {
+				throw new Error(`[TaskHistoryStore] atomicUpdatePair: ${taskId} missing or unreadable on disk`)
+			}
+			const owner = recordEngine(disk)
+			if (owner !== this.writer) throw new OwnershipRejectedError(taskId, owner, this.writer)
+		}
+	}
+
+	/**
 	 * Update two related HistoryItems within a single in-process lock acquisition.
 	 * Both updaters run synchronously (no I/O, no lock re-entry). Both writes
 	 * complete before the lock releases, so no in-process reader can observe an
@@ -1169,19 +1185,11 @@ export class TaskHistoryStore {
 			const second = this.cache.get(secondId)
 			if (!second) throw new Error(`[TaskHistoryStore] atomicUpdatePair: ${secondId} not found`)
 
-			// Reject a known foreign pair before either write. The locked merges
-			// still revalidate each owner because ownership can change after this read.
-			const diskRecords = await Promise.all([this.readTaskFile(firstId), this.readTaskFile(secondId)])
-			for (const [index, taskId] of [firstId, secondId].entries()) {
-				const disk = diskRecords[index]
-				if (disk?.id !== taskId) {
-					throw new Error(`[TaskHistoryStore] atomicUpdatePair: ${taskId} missing or unreadable on disk`)
-				}
-				const owner = recordEngine(disk)
-				if (owner !== this.writer) {
-					this.cache.set(taskId, disk)
-					throw new OwnershipRejectedError(taskId, owner, this.writer)
-				}
+			try {
+				await this.assertPairOwnership(firstId, secondId)
+			} catch (error) {
+				if (error instanceof OwnershipRejectedError) await this.refreshTaskFromDisk(error.taskId)
+				throw error
 			}
 
 			const updatedFirst = firstUpdater(structuredClone(first))

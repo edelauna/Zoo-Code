@@ -167,6 +167,7 @@ describe("Nested delegation resume (A → B → C)", () => {
 		})
 
 		const taskHistoryStore = {
+			assertPairOwnership: vi.fn().mockResolvedValue(undefined),
 			atomicUpdatePair: vi.fn(
 				async (
 					firstId: string,

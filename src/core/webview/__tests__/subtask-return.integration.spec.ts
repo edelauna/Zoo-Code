@@ -208,6 +208,8 @@ describe("subtask return production contract (#2677)", () => {
 			const after = savedCompletion(storage)
 			expect(after.child).toEqual(old.child)
 			expect(after.parent).toEqual({ ...old.parent, engine: "kernel" })
+			expect(after.ui).toBe(old.ui)
+			expect(after.api).toBe(old.api)
 		},
 	)
 
