@@ -248,9 +248,6 @@ export class TaskHistoryStore {
 				const diskItem = await this.readTaskFile(item.id)
 				if (diskItem) {
 					this.cache.set(item.id, diskItem)
-				} else if (error instanceof OwnershipRejectedError) {
-					this.cache.delete(item.id)
-					this.taskFileMtimes.delete(item.id)
 				}
 				throw error
 			}

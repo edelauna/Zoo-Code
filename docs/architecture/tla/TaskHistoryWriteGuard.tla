@@ -7,21 +7,20 @@
    Cost: two writers and six disk states, including a missing file.
    Findings: each weakened config violates an ownership invariant.
    Fork PR #76 review: a missing file still has a cached owner.
-   Review ratchet: covered 0, added 1, gap 0. *)
+   Removing a rejected cache entry can permit a later retry.
+   Review ratchet: covered 0, added 2, gap 0. *)
 CONSTANT Mode
-VARIABLES disk, cached, writer, delta
+VARIABLES disk, cached, originalCache, writer, delta
 Writers == {"legacy", "kernel"}
 Markers == Writers \cup {"absent", "null", "unknown"}
-vars == <<disk, cached, writer, delta>>
+vars == <<disk, cached, originalCache, writer, delta>>
 
 Init ==
     /\ disk \in Markers \cup {"missing"}
     /\ cached \in Markers \cup {"missing"}
+    /\ originalCache = cached
     /\ writer \in Writers
     /\ delta \in Markers \cup {"unchanged"}
-
-Next == UNCHANGED vars
-Spec == Init /\ [][Next]_vars
 
 Owner(marker) == IF marker = "absent" THEN "legacy" ELSE marker
 
@@ -37,11 +36,20 @@ CanWrite ==
         /\ (Mode = "NoOwner" \/ CheckedOwner = writer)
         /\ (Mode = "ChangeOwner" \/ delta \in {"unchanged", disk})
 
+EvictRejected ==
+    /\ Mode = "EvictRejected"
+    /\ disk = "missing" /\ cached # "missing" /\ ~CanWrite
+    /\ cached' = "missing"
+    /\ UNCHANGED <<disk, originalCache, writer, delta>>
+
+Next == EvictRejected \/ UNCHANGED vars
+Spec == Init /\ [][Next]_vars
+
 OwnerProtected ==
     (disk # "missing" /\ CanWrite) =>
         /\ Owner(disk) = writer
         /\ delta \in {"unchanged", disk}
 
 CachedOwnerProtected ==
-    (disk = "missing" /\ cached # "missing" /\ CanWrite) => Owner(cached) = writer
+    (disk = "missing" /\ originalCache # "missing" /\ CanWrite) => Owner(originalCache) = writer
 ====

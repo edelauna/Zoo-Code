@@ -214,6 +214,7 @@ describe("TaskHistoryStore real cross-host locking", () => {
 			await store.upsert(task)
 			await write(store, { ...task, task: "Allowed" })
 			const pathOnDisk = path.join(storagePath, "tasks", task.id, "history_item.json")
+			expect(JSON.parse(await fs.readFile(pathOnDisk, "utf8"))).toMatchObject({ task: "Allowed" })
 			const foreign = { ...task, engine: "kernel", task: "Owned by peer" }
 			const persisted = JSON.stringify(foreign)
 			await fs.writeFile(pathOnDisk, persisted)
@@ -240,8 +241,28 @@ describe("TaskHistoryStore real cross-host locking", () => {
 			expect(store.get(record.id)?.id).toBe(record.id)
 			await fs.unlink(file)
 			await expect(store.upsert(record)).rejects.toBeInstanceOf(OwnershipRejectedError)
+			await expect(store.upsert(record)).rejects.toBeInstanceOf(OwnershipRejectedError)
 			await expect(fs.readFile(file)).rejects.toMatchObject({ code: "ENOENT" })
-			expect(store.get(record.id)).toBeUndefined()
+			expect(store.get(record.id)).toEqual(record)
+		} finally {
+			store.dispose()
+			await fs.rm(storagePath, { recursive: true, force: true })
+		}
+	})
+
+	it("preserves invalid disk ownership data and rejects the write", async () => {
+		const storagePath = await fs.mkdtemp(path.join(os.tmpdir(), "task-history-invalid-owner-"))
+		const store = new TaskHistoryStore(storagePath, { writer: "legacy" })
+		try {
+			const record = item("invalid-owner")
+			await store.upsert(record)
+			const file = path.join(storagePath, "tasks", record.id, "history_item.json")
+			for (const disk of [{ ...record, engine: null }, { engine: "kernel" }]) {
+				const persisted = JSON.stringify(disk)
+				await fs.writeFile(file, persisted)
+				await expect(store.upsert(record)).rejects.toBeInstanceOf(OwnershipRejectedError)
+				expect(await fs.readFile(file, "utf8")).toBe(persisted)
+			}
 		} finally {
 			store.dispose()
 			await fs.rm(storagePath, { recursive: true, force: true })

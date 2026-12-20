@@ -23,6 +23,11 @@ describe("locked delta ownership", () => {
 		)
 	})
 
+	it.each([false, 42, {}, { id: "other" }])("refuses an invalid persisted record %j", (disk) => {
+		const incoming = item("active")
+		expect(() => mergeHistoryDelta(disk, incoming, {}, "legacy")).toThrow(OwnershipRejectedError)
+	})
+
 	it("lets a legacy writer update a row with no ownership marker", () => {
 		const record = item("active")
 		const updated = mergeHistoryDelta(record, record, { task: "changed" }, "legacy")

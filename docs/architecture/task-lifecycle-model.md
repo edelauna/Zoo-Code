@@ -68,7 +68,7 @@ Before parent message writes, `reopenParentFromDelegation` calls the pure `compl
 
 ## Shared-store concurrency model
 
-The locked delta path uses the persisted task owner. The model adds a kernel writer trying to update an existing legacy record and checks that the write does not commit. Its negative case substitutes the legacy writer for the guard to demonstrate the missing ownership check. This boundary covers upsert-style delta writes. Direct title, delete, and repair paths have separate guards.
+The locked delta path uses the persisted task owner. The model adds a kernel writer trying to update an existing legacy record and checks that the write does not commit. Its negative case substitutes the legacy writer for the guard to demonstrate the missing ownership check. This boundary covers upsert-style delta writes. Direct title, pending-action settlement, delete, and repair paths are tracked in later Phase 1 tickets.
 
 The same `pnpm lifecycle:model-check` command also runs a second bounded explorer over two `TaskHistoryStore` hosts. It imports the production `computeHistoryDelta` and `mergeHistoryDelta` functions, so its semantics match the store rather than assuming coherent caches or transactional pair writes:
 
