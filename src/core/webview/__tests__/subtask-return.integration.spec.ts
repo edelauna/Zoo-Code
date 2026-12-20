@@ -184,6 +184,33 @@ describe("subtask return production contract (#2677)", () => {
 		expect(persisted).toMatchObject({ engine: "legacy" })
 	})
 
+	it.each(["return", "abandon"] as const)(
+		"keeps the child record intact when the foreign parent blocks %s",
+		async (operation) => {
+			if (operation === "abandon") {
+				const stored = provider.taskHistoryStore.get("child")!
+				await provider.taskHistoryStore.upsert({ ...stored, status: "interrupted" })
+			}
+			vi.spyOn(provider, "getCurrentTask").mockReturnValue(undefined)
+			const old = savedCompletion(storage)
+			const parentFile = path.join(storage, "tasks", "parent", GlobalFileNames.historyItem)
+			await fs.writeFile(parentFile, JSON.stringify({ ...old.parent, engine: "kernel" }))
+
+			const result =
+				operation === "return"
+					? provider.reopenParentFromDelegation({
+							parentTaskId: "parent",
+							childTaskId: "child",
+							completionResultSummary: "9",
+						})
+					: provider.abandonSubtask("child")
+			await expect(result).rejects.toThrow("rejected a write")
+			const after = savedCompletion(storage)
+			expect(after.child).toEqual(old.child)
+			expect(after.parent).toEqual({ ...old.parent, engine: "kernel" })
+		},
+	)
+
 	it("does not publish an isolated completed status while the parent still awaits this child", async () => {
 		const completed = vi.fn()
 		provider.on(RooCodeEventName.TaskCompleted, completed)

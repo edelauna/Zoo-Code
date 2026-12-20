@@ -18,6 +18,7 @@ import {
 	DeltaRejectedError,
 	mergeHistoryDelta,
 	OwnershipRejectedError,
+	recordEngine,
 } from "./taskStoreConcurrency"
 
 export { assertValidTransition, type HistoryItemStatus } from "./taskLifecycle"
@@ -1168,6 +1169,18 @@ export class TaskHistoryStore {
 			const second = this.cache.get(secondId)
 			if (!second) throw new Error(`[TaskHistoryStore] atomicUpdatePair: ${secondId} not found`)
 
+			// Reject a known foreign pair before either write. The locked merges
+			// still revalidate each owner because ownership can change after this read.
+			const diskRecords = await Promise.all([this.readTaskFile(firstId), this.readTaskFile(secondId)])
+			for (const [index, taskId] of [firstId, secondId].entries()) {
+				const disk = diskRecords[index]
+				if (disk?.id !== taskId) {
+					throw new Error(`[TaskHistoryStore] atomicUpdatePair: ${taskId} not found on disk`)
+				}
+				const owner = recordEngine(disk)
+				if (owner !== this.writer) throw new OwnershipRejectedError(taskId, owner, this.writer)
+			}
+
 			const updatedFirst = firstUpdater(structuredClone(first))
 			const updatedSecond = secondUpdater(structuredClone(second))
 
@@ -1204,8 +1217,8 @@ export class TaskHistoryStore {
 			try {
 				writtenSecond = await this.writeTaskFile(mergedSecond, this.buildDelta(secondId, second, updatedSecond))
 			} catch (error) {
-				// First record is committed on disk. Update cache so it
-				// reflects disk state before propagating the error.
+				// The first record is committed. Keep it in the cache and let
+				// ADR-0005 reconciliation roll the handoff forward when eligible.
 				this.cache.set(firstId, writtenFirst)
 				throw error
 			}
