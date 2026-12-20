@@ -4,7 +4,7 @@ import * as path from "path"
 import crypto from "crypto"
 
 import deepEqual from "fast-deep-equal"
-import { historyItemSchema, type HistoryItem } from "@roo-code/types"
+import { historyItemSchema, type HistoryItem, type TaskEngine } from "@roo-code/types"
 
 import { GlobalFileNames } from "../../shared/globalFileNames"
 import { LOCK_STALE_MS } from "../../utils/fileLock"
@@ -17,14 +17,6 @@ import { computeHistoryDelta, DeltaRejectedError, mergeHistoryDelta } from "./ta
 
 export { assertValidTransition, type HistoryItemStatus } from "./taskLifecycle"
 export { DeltaRejectedError } from "./taskStoreConcurrency"
-
-/**
- * Build a `safeWriteJson` merge callback that applies only `delta` to the
- * current disk state, preserving fields written by another process.
- */
-function mergeWithDisk(delta: Partial<HistoryItem>): (existing: unknown, incoming: unknown) => unknown {
-	return (existing, incoming) => mergeHistoryDelta(existing, incoming as HistoryItem, delta)
-}
 
 /**
  * Durable intent for the one repair that spans an active delegated child and
@@ -74,6 +66,8 @@ interface DelegationRepairIntent {
 type AutoTitleDiskRead = { kind: "found"; item: HistoryItem } | { kind: "missing" } | { kind: "unreadable" }
 
 export interface TaskHistoryStoreOptions {
+	/** Engine that owns task records created by this store. */
+	writer: TaskEngine
 	/**
 	 * Optional callback invoked inside the write lock after each mutation
 	 * (upsert, delete, deleteMany). Used for serialized write-through to
@@ -84,6 +78,7 @@ export interface TaskHistoryStoreOptions {
 
 export class TaskHistoryStore {
 	private readonly globalStoragePath: string
+	private readonly writer: TaskEngine
 	private readonly onWrite?: (items: HistoryItem[]) => Promise<void>
 	private cache: Map<string, HistoryItem> = new Map()
 	private taskFileMtimes: Map<string, number> = new Map()
@@ -102,9 +97,10 @@ export class TaskHistoryStore {
 	/** Periodic reconciliation interval in milliseconds. */
 	private static readonly RECONCILE_INTERVAL_MS = 5 * 60 * 1000
 
-	constructor(globalStoragePath: string, options?: TaskHistoryStoreOptions) {
+	constructor(globalStoragePath: string, options: TaskHistoryStoreOptions) {
 		this.globalStoragePath = globalStoragePath
-		this.onWrite = options?.onWrite
+		this.writer = options.writer
+		this.onWrite = options.onWrite
 		this.initialized = new Promise<void>((resolve) => {
 			this.resolveInitialized = resolve
 		})
@@ -236,12 +232,12 @@ export class TaskHistoryStore {
 		}
 
 		// Merge: preserve existing metadata unless explicitly overwritten
-		const merged = existing ? { ...existing, ...item } : item
+		const merged = existing ? { ...existing, ...item, engine: existing.engine } : item
 
 		const delta = existing ? this.buildDelta(item.id, existing, item) : { ...item }
 		let written: HistoryItem
 		try {
-			written = await this.writeTaskFile(merged, delta)
+			written = await this.writeTaskFile(merged, delta, existing ? undefined : this.writer)
 		} catch (error) {
 			if (error instanceof DeltaRejectedError) {
 				const diskItem = await this.readTaskFile(item.id)
@@ -886,20 +882,31 @@ export class TaskHistoryStore {
 	 * Write a HistoryItem to its per-task `history_item.json` file.
 	 *
 	 * When `delta` is provided, the merge callback applies only the
-	 * delta to the current disk state, so fields written by another
-	 * process are preserved. Without a delta the full item is written
+	 * delta to the current disk state, while keeping an existing engine.
+	 * The creation engine supplies a missing marker only when the file
+	 * is missing under the lock. Without a delta the full item is written
 	 * as-is (used by administrative repair paths that are authoritative).
 	 */
-	private async writeTaskFile(item: HistoryItem, delta?: Partial<HistoryItem>): Promise<HistoryItem> {
+	private async writeTaskFile(
+		item: HistoryItem,
+		delta?: Partial<HistoryItem>,
+		creationEngine?: TaskEngine,
+	): Promise<HistoryItem> {
 		const filePath = await this.getTaskFilePath(item.id)
 		if (delta) {
 			let written: HistoryItem = item
-			const mergeFn = mergeWithDisk(delta)
 			await safeWriteJson(filePath, item, {
-				merge: (existing, incoming) => {
-					const result = mergeFn(existing, incoming)
-					written = result as HistoryItem
-					return result
+				merge: (existing) => {
+					// A peer may create the record after this store observes a cache miss.
+					const incoming =
+						existing === null && creationEngine !== undefined && item.engine === undefined
+							? { ...item, engine: creationEngine }
+							: item
+					const update = { ...delta }
+					// An upsert never changes the owner of an existing record.
+					if (existing !== null) delete update.engine
+					written = mergeHistoryDelta(existing, incoming, update)
+					return written
 				},
 			})
 			return written

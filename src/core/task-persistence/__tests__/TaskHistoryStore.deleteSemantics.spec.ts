@@ -87,6 +87,7 @@ describe("TaskHistoryStore best-effort deletion semantics", () => {
 
 	function createStore(): TaskHistoryStore {
 		const store = new TaskHistoryStore(storagePath, {
+			writer: "legacy",
 			onWrite: onWrite as (items: HistoryItem[]) => Promise<void>,
 		})
 		stores.push(store)
@@ -143,7 +144,7 @@ describe("TaskHistoryStore best-effort deletion semantics", () => {
 			})
 			if (operation === "delete") await store.delete(history.id)
 			else await store.deleteMany([history.id])
-			expect(JSON.parse(await fs.readFile(filePath, "utf8"))).toEqual(history)
+			expect(JSON.parse(await fs.readFile(filePath, "utf8"))).toEqual({ ...history, engine: "legacy" })
 			expect(JSON.parse(await fs.readFile(backup, "utf8"))).toEqual(history)
 		},
 	)

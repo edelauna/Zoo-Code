@@ -164,7 +164,7 @@ describe("TaskHistoryStore reconcileDelegationState", () => {
 
 	beforeEach(async () => {
 		tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "reconcile-test-"))
-		store = registerStore(new TaskHistoryStore(tmpDir))
+		store = registerStore(new TaskHistoryStore(tmpDir, { writer: "legacy" }))
 	})
 
 	afterEach(async () => {
@@ -373,7 +373,7 @@ describe("TaskHistoryStore reconcileDelegationState", () => {
 		await expect(store.initialize()).resolves.toBeUndefined()
 		store.dispose()
 		safeWriteJsonMock.mockImplementation(writeJson)
-		const replayedStore = registerStore(new TaskHistoryStore(tmpDir))
+		const replayedStore = registerStore(new TaskHistoryStore(tmpDir, { writer: "legacy" }))
 		await replayedStore.initialize()
 		expect(replayedStore.get(child.id)?.status).toBe("interrupted")
 		expect(replayedStore.get(parent.id)?.status).toBe("active")
@@ -410,7 +410,7 @@ describe("TaskHistoryStore reconcileDelegationState", () => {
 		await expect(store.initialize()).resolves.toBeUndefined()
 		store.dispose()
 		safeWriteJsonMock.mockImplementation(writeJson)
-		const replayedStore = registerStore(new TaskHistoryStore(tmpDir))
+		const replayedStore = registerStore(new TaskHistoryStore(tmpDir, { writer: "legacy" }))
 		await replayedStore.initialize()
 		expect(replayedStore.get(child.id)?.status).toBe("interrupted")
 		expect(replayedStore.get(parent.id)?.status).toBe("active")
@@ -437,14 +437,17 @@ describe("TaskHistoryStore reconcileDelegationState", () => {
 		await seedItems([parent, child])
 		store.dispose()
 		store = registerStore(
-			new TaskHistoryStore(tmpDir, { onWrite: vi.fn().mockRejectedValue(new Error("fault before cleanup")) }),
+			new TaskHistoryStore(tmpDir, {
+				writer: "legacy",
+				onWrite: vi.fn().mockRejectedValue(new Error("fault before cleanup")),
+			}),
 		)
 		await expect(store.initialize()).resolves.toBeUndefined()
 		const intentPath = path.join(tmpDir, "tasks", GlobalFileNames.delegationRepairIntent)
 		expect(await fs.readFile(intentPath, "utf8")).toContain(child.id)
 		store.dispose()
 		safeWriteJsonMock.mockImplementation(writeJson)
-		const replayedStore = registerStore(new TaskHistoryStore(tmpDir))
+		const replayedStore = registerStore(new TaskHistoryStore(tmpDir, { writer: "legacy" }))
 		await replayedStore.initialize()
 		expect(replayedStore.get(child.id)?.status).toBe("interrupted")
 		expect(replayedStore.get(parent.id)?.status).toBe("active")
@@ -771,7 +774,7 @@ describe("TaskHistoryStore reconcileDelegationState", () => {
 		const afterFirstChild = { ...store.get(child.id) }
 
 		store.dispose()
-		const store2 = registerStore(new TaskHistoryStore(tmpDir))
+		const store2 = registerStore(new TaskHistoryStore(tmpDir, { writer: "legacy" }))
 		await store2.initialize()
 		const afterSecondParent = { ...store2.get(parent.id) }
 		const afterSecondChild = { ...store2.get(child.id) }
@@ -792,7 +795,7 @@ describe("TaskHistoryStore reconcileDelegationState", () => {
 		const afterFirst = { ...store.get("parent-6") }
 
 		store.dispose()
-		const store2 = registerStore(new TaskHistoryStore(tmpDir))
+		const store2 = registerStore(new TaskHistoryStore(tmpDir, { writer: "legacy" }))
 		await store2.initialize()
 		const afterSecond = { ...store2.get("parent-6") }
 		store2.dispose()
@@ -820,7 +823,7 @@ describe("TaskHistoryStore reconcileDelegationState", () => {
 	it("invokes onWrite callback after startup repairs", async () => {
 		const onWrite = vi.fn().mockResolvedValue(undefined)
 		store.dispose()
-		store = registerStore(new TaskHistoryStore(tmpDir, { onWrite }))
+		store = registerStore(new TaskHistoryStore(tmpDir, { writer: "legacy", onWrite }))
 
 		const parent = makeItem({ id: "parent-onwrite", status: "delegated", awaitingChildId: "nonexistent-child" })
 		await seedItems([parent])
@@ -846,7 +849,7 @@ describe("TaskHistoryStore migrateFromGlobalState reconciliation", () => {
 
 	beforeEach(async () => {
 		tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "zoo-migrate-test-"))
-		store = new TaskHistoryStore(tmpDir)
+		store = new TaskHistoryStore(tmpDir, { writer: "legacy" })
 		await store.initialize()
 	})
 
@@ -904,7 +907,7 @@ describe("TaskHistoryStore upsert transition guard", () => {
 
 	beforeEach(async () => {
 		tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "upsert-guard-test-"))
-		store = new TaskHistoryStore(tmpDir)
+		store = new TaskHistoryStore(tmpDir, { writer: "legacy" })
 		await store.initialize()
 	})
 
@@ -917,7 +920,7 @@ describe("TaskHistoryStore upsert transition guard", () => {
 		const item = makeItem({ id: "task-guard-1", status: "completed" })
 		await seedItems([item])
 		store.dispose()
-		store = new TaskHistoryStore(tmpDir)
+		store = new TaskHistoryStore(tmpDir, { writer: "legacy" })
 		await store.initialize()
 
 		// Fire-and-forget late save: tries to write status: "active" over "completed"
@@ -935,7 +938,7 @@ describe("TaskHistoryStore upsert transition guard", () => {
 		const item = makeItem({ id: "task-guard-2", status: "delegated", awaitingChildId: "child-guard-2" })
 		await seedItems([child, item])
 		store.dispose()
-		store = new TaskHistoryStore(tmpDir)
+		store = new TaskHistoryStore(tmpDir, { writer: "legacy" })
 		await store.initialize()
 
 		// Confirm reconciliation left the delegated status alone
@@ -952,7 +955,7 @@ describe("TaskHistoryStore upsert transition guard", () => {
 		const item = makeItem({ id: "task-guard-3", status: "active" })
 		await seedItems([item])
 		store.dispose()
-		store = new TaskHistoryStore(tmpDir)
+		store = new TaskHistoryStore(tmpDir, { writer: "legacy" })
 		await store.initialize()
 
 		await expect(store.upsert({ ...item, status: "completed" })).resolves.toBeDefined()
@@ -963,7 +966,7 @@ describe("TaskHistoryStore upsert transition guard", () => {
 		const item = makeItem({ id: "task-guard-interrupted", status: "interrupted" })
 		await seedItems([item])
 		store.dispose()
-		store = new TaskHistoryStore(tmpDir)
+		store = new TaskHistoryStore(tmpDir, { writer: "legacy" })
 		await store.initialize()
 
 		await expect(store.upsert({ ...item, status: "active" })).rejects.toThrow(
@@ -976,7 +979,7 @@ describe("TaskHistoryStore upsert transition guard", () => {
 		const item = makeItem({ id: "task-guard-interrupted-complete", status: "interrupted" })
 		await seedItems([item])
 		store.dispose()
-		store = new TaskHistoryStore(tmpDir)
+		store = new TaskHistoryStore(tmpDir, { writer: "legacy" })
 		await store.initialize()
 
 		await expect(store.upsert({ ...item, status: "completed" })).resolves.toBeDefined()
@@ -997,7 +1000,7 @@ describe("TaskHistoryStore upsert transition guard", () => {
 		const { status: _status, ...legacyItem } = item
 		await seedItems([legacyItem])
 		store.dispose()
-		store = new TaskHistoryStore(tmpDir)
+		store = new TaskHistoryStore(tmpDir, { writer: "legacy" })
 		await store.initialize()
 
 		await expect(store.upsert({ ...item, status: "active" })).resolves.toBeDefined()
@@ -1008,7 +1011,7 @@ describe("TaskHistoryStore upsert transition guard", () => {
 		const item = makeItem({ id: "task-guard-4", status: "completed" })
 		await seedItems([item])
 		store.dispose()
-		store = new TaskHistoryStore(tmpDir)
+		store = new TaskHistoryStore(tmpDir, { writer: "legacy" })
 		await store.initialize()
 
 		// Omitting status entirely — no transition should be validated

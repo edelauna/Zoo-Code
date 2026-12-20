@@ -44,7 +44,7 @@ describe("TaskHistoryStore", () => {
 
 	beforeEach(async () => {
 		tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "task-history-test-"))
-		store = new TaskHistoryStore(tmpDir)
+		store = new TaskHistoryStore(tmpDir, { writer: "legacy" })
 	})
 
 	afterEach(async () => {
@@ -108,7 +108,7 @@ describe("TaskHistoryStore", () => {
 
 			await ClineProvider.prototype.setPendingTaskAction.call(provider, "pending-action-task", pendingAction)
 			store.dispose()
-			store = new TaskHistoryStore(tmpDir)
+			store = new TaskHistoryStore(tmpDir, { writer: "legacy" })
 			await store.initialize()
 			expect(store.get("pending-action-task")?.pendingAction).toEqual(pendingAction)
 
@@ -124,7 +124,7 @@ describe("TaskHistoryStore", () => {
 				),
 			).resolves.toBe(true)
 			store.dispose()
-			store = new TaskHistoryStore(tmpDir)
+			store = new TaskHistoryStore(tmpDir, { writer: "legacy" })
 			await store.initialize()
 			expect(store.get("pending-action-task")?.pendingAction).toBeUndefined()
 		})
@@ -531,7 +531,7 @@ describe("TaskHistoryStore", () => {
 	describe("invalidateAll()", () => {
 		it("waits for an in-flight write before clearing the cache", async () => {
 			const onWrite = vi.fn().mockResolvedValue(undefined)
-			store = new TaskHistoryStore(tmpDir, { onWrite })
+			store = new TaskHistoryStore(tmpDir, { writer: "legacy", onWrite })
 			await store.initialize()
 
 			const first = makeHistoryItem({ id: "invalidate-all-first", ts: 1000, tokensIn: 100 })
@@ -750,7 +750,7 @@ describe("TaskHistoryStore", () => {
 
 		it("invokes onWrite callback once with both records updated", async () => {
 			const onWrite = vi.fn().mockResolvedValue(undefined)
-			const storeWithCallback = new TaskHistoryStore(tmpDir, { onWrite })
+			const storeWithCallback = new TaskHistoryStore(tmpDir, { writer: "legacy", onWrite })
 			await storeWithCallback.initialize()
 
 			const child = makeHistoryItem({ id: "child-onwrite", status: "active" })

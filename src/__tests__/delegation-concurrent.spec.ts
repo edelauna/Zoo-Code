@@ -48,7 +48,7 @@ describe("TaskHistoryStore.atomicReadAndUpdate", () => {
 
 	beforeEach(() => {
 		vi.clearAllMocks()
-		store = new TaskHistoryStore("/tmp/test-storage")
+		store = new TaskHistoryStore("/tmp/test-storage", { writer: "legacy" })
 	})
 
 	it("serializes concurrent operations — second caller reads the state written by the first", async () => {

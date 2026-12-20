@@ -2,7 +2,7 @@ import * as fs from "fs/promises"
 import * as os from "os"
 import * as path from "path"
 
-import type { HistoryItem } from "@roo-code/types"
+import type { HistoryItem, TaskEngine } from "@roo-code/types"
 import type { MockInstance } from "vitest"
 
 import { TaskHistoryStore } from "../TaskHistoryStore"
@@ -14,7 +14,11 @@ vi.mock("fs/promises", async () => {
 	return { ...actual, readFile: vi.fn(actual.readFile) }
 })
 
-type WriteTaskFile = (item: HistoryItem, delta?: Partial<HistoryItem>) => Promise<HistoryItem>
+type WriteTaskFile = (
+	item: HistoryItem,
+	delta?: Partial<HistoryItem>,
+	creationEngine?: TaskEngine,
+) => Promise<HistoryItem>
 
 interface WriteBarrier {
 	arrivals(): number
@@ -47,12 +51,16 @@ function synchronizeNextWrites(stores: TaskHistoryStore[], timeoutMs = 2_000): W
 		const value: unknown = Reflect.get(store, "writeTaskFile")
 		if (typeof value !== "function") throw new Error("TaskHistoryStore.writeTaskFile is unavailable")
 		const original = value.bind(store) as WriteTaskFile
-		Reflect.set(store, "writeTaskFile", async (historyItem: HistoryItem, delta?: Partial<HistoryItem>) => {
-			arrivals++
-			if (arrivals === stores.length) release()
-			await barrier
-			return original(historyItem, delta)
-		})
+		Reflect.set(
+			store,
+			"writeTaskFile",
+			async (historyItem: HistoryItem, delta?: Partial<HistoryItem>, creationEngine?: TaskEngine) => {
+				arrivals++
+				if (arrivals === stores.length) release()
+				await barrier
+				return original(historyItem, delta, creationEngine)
+			},
+		)
 	}
 
 	return {
@@ -92,9 +100,120 @@ function createAction(actionId: string, message: string) {
 }
 
 describe("TaskHistoryStore real cross-host locking", () => {
+	it.each(["legacy", "kernel"] as const)("keeps the %s stamp after creation and updates", async (writer) => {
+		const storagePath = await fs.mkdtemp(path.join(os.tmpdir(), "task-history-writer-"))
+		const store = new TaskHistoryStore(storagePath, { writer })
+		try {
+			await store.initialize()
+			const record = { ...item("new-owner"), engine: undefined }
+			await store.upsert(record)
+			expect(store.get(record.id)?.engine).toBe(writer)
+			await store.upsert({ ...record, task: "Changed" })
+			expect(store.get(record.id)).toMatchObject({ engine: writer, task: "Changed" })
+		} finally {
+			store.dispose()
+			await fs.rm(storagePath, { recursive: true, force: true })
+		}
+	})
+
+	it("keeps an explicit engine on creation until writer validation is added", async () => {
+		const storagePath = await fs.mkdtemp(path.join(os.tmpdir(), "task-history-explicit-owner-"))
+		const store = new TaskHistoryStore(storagePath, { writer: "legacy" })
+		try {
+			await store.upsert({ ...item("explicit-owner"), engine: "kernel" })
+			expect(store.get("explicit-owner")?.engine).toBe("kernel")
+		} finally {
+			store.dispose()
+			await fs.rm(storagePath, { recursive: true, force: true })
+		}
+	})
+
+	it("keeps an existing legacy record unmarked on a cold-cache update", async () => {
+		const storagePath = await fs.mkdtemp(path.join(os.tmpdir(), "task-history-unmarked-"))
+		const store = new TaskHistoryStore(storagePath, { writer: "kernel" })
+		try {
+			await store.initialize()
+			const record = item("unmarked-owner")
+			const directory = path.join(storagePath, "tasks", record.id)
+			await fs.mkdir(directory, { recursive: true })
+			const file = path.join(directory, "history_item.json")
+			await fs.writeFile(file, JSON.stringify(record))
+			await store.upsert({ ...record, engine: "kernel", task: "Changed" })
+			expect(store.get(record.id)?.engine).toBeUndefined()
+			expect(JSON.parse(await fs.readFile(file, "utf8"))).toEqual({ ...record, task: "Changed" })
+		} finally {
+			store.dispose()
+			await fs.rm(storagePath, { recursive: true, force: true })
+		}
+	})
+
+	it("preserves a peer's owner when updates include a different or undefined marker", async () => {
+		const storagePath = await fs.mkdtemp(path.join(os.tmpdir(), "task-history-existing-owner-"))
+		const legacy = new TaskHistoryStore(storagePath, { writer: "legacy" })
+		const kernel = new TaskHistoryStore(storagePath, { writer: "kernel" })
+		try {
+			await Promise.all([legacy.initialize(), kernel.initialize()])
+			const record = item("owned")
+			await kernel.upsert(record)
+			await legacy.upsert({ ...record, engine: "legacy" })
+			expect(legacy.get(record.id)?.engine).toBe("kernel")
+			await legacy.upsert({ ...record, engine: undefined, task: "Updated" })
+			expect(legacy.get(record.id)).toMatchObject({ engine: "kernel", task: "Updated" })
+		} finally {
+			legacy.dispose()
+			kernel.dispose()
+			await fs.rm(storagePath, { recursive: true, force: true })
+		}
+	})
+
+	it("keeps the cached engine when an upsert recreates a missing record", async () => {
+		const storagePath = await fs.mkdtemp(path.join(os.tmpdir(), "task-history-recreate-owner-"))
+		const store = new TaskHistoryStore(storagePath, { writer: "kernel" })
+		try {
+			await store.initialize()
+			const record = item("recreated-owner")
+			await store.upsert(record)
+			const file = path.join(storagePath, "tasks", record.id, "history_item.json")
+			await fs.unlink(file)
+
+			await store.upsert({ ...record, engine: "legacy" })
+			expect(JSON.parse(await fs.readFile(file, "utf8"))).toMatchObject({ engine: "kernel" })
+			await fs.unlink(file)
+
+			await store.upsert({ ...record, engine: undefined })
+			expect(JSON.parse(await fs.readFile(file, "utf8"))).toMatchObject({ engine: "kernel" })
+		} finally {
+			store.dispose()
+			await fs.rm(storagePath, { recursive: true, force: true })
+		}
+	})
+
+	it("keeps the winning owner when two cold caches create the same record", async () => {
+		const storagePath = await fs.mkdtemp(path.join(os.tmpdir(), "task-history-writer-race-"))
+		const legacy = new TaskHistoryStore(storagePath, { writer: "legacy" })
+		const kernel = new TaskHistoryStore(storagePath, { writer: "kernel" })
+		const barrier = synchronizeNextWrites([legacy, kernel])
+		try {
+			await Promise.all([legacy.initialize(), kernel.initialize()])
+			const record = item("shared-owner")
+			await Promise.all([legacy.upsert(record), kernel.upsert(record)])
+			const disk: unknown = JSON.parse(
+				await fs.readFile(path.join(storagePath, "tasks", record.id, "history_item.json"), "utf8"),
+			)
+			expect(disk).toMatchObject({ engine: expect.stringMatching(/^(legacy|kernel)$/) })
+			expect(disk).toMatchObject({ engine: legacy.get(record.id)?.engine })
+			expect(disk).toMatchObject({ engine: kernel.get(record.id)?.engine })
+		} finally {
+			barrier.dispose()
+			legacy.dispose()
+			kernel.dispose()
+			await fs.rm(storagePath, { recursive: true, force: true })
+		}
+	})
+
 	it("preserves a recovered record instead of overwriting it during legacy migration", async () => {
 		const storagePath = await fs.mkdtemp(path.join(os.tmpdir(), "task-history-migrate-"))
-		const store = new TaskHistoryStore(storagePath)
+		const store = new TaskHistoryStore(storagePath, { writer: "legacy" })
 		try {
 			const legacy = item("migrated")
 			const committed = { ...legacy, task: "committed newer task", totalCost: 7 }
@@ -112,8 +231,8 @@ describe("TaskHistoryStore real cross-host locking", () => {
 
 	it("preserves independent stale-cache deltas through the real per-file lock", async () => {
 		const storagePath = await fs.mkdtemp(path.join(os.tmpdir(), "task-history-real-lock-"))
-		const storeA = new TaskHistoryStore(storagePath)
-		const storeB = new TaskHistoryStore(storagePath)
+		const storeA = new TaskHistoryStore(storagePath, { writer: "legacy" })
+		const storeB = new TaskHistoryStore(storagePath, { writer: "legacy" })
 		let writeBarrier: WriteBarrier | undefined
 
 		try {
@@ -140,8 +259,8 @@ describe("TaskHistoryStore real cross-host locking", () => {
 
 	it("reports a bounded error when one store never reaches the write barrier", async () => {
 		const storagePath = await fs.mkdtemp(path.join(os.tmpdir(), "task-history-missed-barrier-"))
-		const storeA = new TaskHistoryStore(storagePath)
-		const storeB = new TaskHistoryStore(storagePath)
+		const storeA = new TaskHistoryStore(storagePath, { writer: "legacy" })
+		const storeB = new TaskHistoryStore(storagePath, { writer: "legacy" })
 		let writeBarrier: WriteBarrier | undefined
 
 		try {
@@ -164,8 +283,8 @@ describe("TaskHistoryStore real cross-host locking", () => {
 
 	it("preserves a replacement pending action when a stale store settles the prior action", async () => {
 		const storagePath = await fs.mkdtemp(path.join(os.tmpdir(), "task-history-stale-settlement-"))
-		const storeA = new TaskHistoryStore(storagePath)
-		const storeB = new TaskHistoryStore(storagePath)
+		const storeA = new TaskHistoryStore(storagePath, { writer: "legacy" })
+		const storeB = new TaskHistoryStore(storagePath, { writer: "legacy" })
 		const actionA = createAction("action-a", "action A")
 		const actionB = { ...actionA, actionId: "action-b", message: "action B" }
 
@@ -192,8 +311,8 @@ describe("TaskHistoryStore real cross-host locking", () => {
 
 	it("clears a matching create_subtask action from disk and refreshes the cache", async () => {
 		const storagePath = await fs.mkdtemp(path.join(os.tmpdir(), "task-history-compare-clear-"))
-		const storeA = new TaskHistoryStore(storagePath)
-		const storeB = new TaskHistoryStore(storagePath)
+		const storeA = new TaskHistoryStore(storagePath, { writer: "legacy" })
+		const storeB = new TaskHistoryStore(storagePath, { writer: "legacy" })
 		const actionA = createAction("action-a", "action A")
 
 		try {
@@ -217,7 +336,7 @@ describe("TaskHistoryStore real cross-host locking", () => {
 
 	it("preserves a matching create_subtask action on a completed record", async () => {
 		const storagePath = await fs.mkdtemp(path.join(os.tmpdir(), "task-history-completed-settlement-"))
-		const store = new TaskHistoryStore(storagePath)
+		const store = new TaskHistoryStore(storagePath, { writer: "legacy" })
 		const pendingAction = createAction("action-a", "action A")
 		const completed: HistoryItem = { ...item("shared-task"), status: "completed", pendingAction }
 		const filePath = path.join(storagePath, "tasks", completed.id, "history_item.json")
@@ -227,15 +346,16 @@ describe("TaskHistoryStore real cross-host locking", () => {
 			await store.upsert(completed)
 
 			const beforeDisk = JSON.parse(await fs.readFile(filePath, "utf8")) as HistoryItem
-			expect({ cache: store.get(completed.id), disk: beforeDisk }).toEqual({ cache: completed, disk: completed })
+			const persisted = { ...completed, engine: "legacy" }
+			expect({ cache: store.get(completed.id), disk: beforeDisk }).toEqual({ cache: persisted, disk: persisted })
 
 			const returned = await store.clearPendingActionIfMatching(completed.id, pendingAction.actionId)
 			const afterDisk = JSON.parse(await fs.readFile(filePath, "utf8")) as HistoryItem
 
 			expect({ returned, disk: afterDisk, cache: store.get(completed.id) }).toEqual({
-				returned: completed,
-				disk: completed,
-				cache: completed,
+				returned: persisted,
+				disk: persisted,
+				cache: persisted,
 			})
 		} finally {
 			store.dispose()
@@ -245,8 +365,8 @@ describe("TaskHistoryStore real cross-host locking", () => {
 
 	it("clears a matching action from disk even when the calling store cache is stale", async () => {
 		const storagePath = await fs.mkdtemp(path.join(os.tmpdir(), "task-history-disk-compare-clear-"))
-		const storeA = new TaskHistoryStore(storagePath)
-		const storeB = new TaskHistoryStore(storagePath)
+		const storeA = new TaskHistoryStore(storagePath, { writer: "legacy" })
+		const storeB = new TaskHistoryStore(storagePath, { writer: "legacy" })
 		const actionA = createAction("action-a", "action A")
 
 		try {
@@ -270,7 +390,7 @@ describe("TaskHistoryStore real cross-host locking", () => {
 
 	it("preserves a different-kind pending action with the same action ID", async () => {
 		const storagePath = await fs.mkdtemp(path.join(os.tmpdir(), "task-history-different-kind-"))
-		const storeA = new TaskHistoryStore(storagePath)
+		const storeA = new TaskHistoryStore(storagePath, { writer: "legacy" })
 		const finishAction = {
 			kind: "finish_subtask" as const,
 			actionId: "action-a",
@@ -295,7 +415,7 @@ describe("TaskHistoryStore real cross-host locking", () => {
 
 	it("preserves the record when no pending action is persisted", async () => {
 		const storagePath = await fs.mkdtemp(path.join(os.tmpdir(), "task-history-no-action-"))
-		const storeA = new TaskHistoryStore(storagePath)
+		const storeA = new TaskHistoryStore(storagePath, { writer: "legacy" })
 
 		try {
 			await storeA.initialize()
@@ -313,8 +433,8 @@ describe("TaskHistoryStore real cross-host locking", () => {
 
 	it("does not recreate a task deleted by another host before settlement", async () => {
 		const storagePath = await fs.mkdtemp(path.join(os.tmpdir(), "task-history-deleted-settlement-"))
-		const storeA = new TaskHistoryStore(storagePath)
-		const storeB = new TaskHistoryStore(storagePath)
+		const storeA = new TaskHistoryStore(storagePath, { writer: "legacy" })
+		const storeB = new TaskHistoryStore(storagePath, { writer: "legacy" })
 		const actionA = createAction("action-a", "action A")
 
 		try {
@@ -343,8 +463,8 @@ describe("TaskHistoryStore real cross-host locking", () => {
 		const storagePath = await fs.realpath(
 			await fs.mkdtemp(path.join(os.tmpdir(), "task-history-delete-during-settlement-")),
 		)
-		const storeA = new TaskHistoryStore(storagePath)
-		const storeB = new TaskHistoryStore(storagePath)
+		const storeA = new TaskHistoryStore(storagePath, { writer: "legacy" })
+		const storeB = new TaskHistoryStore(storagePath, { writer: "legacy" })
 		const action = createAction("action-a", "action A")
 		const filePath = path.join(storagePath, "tasks", "shared-task", "history_item.json")
 		const actualFs = await vi.importActual<typeof import("fs/promises")>("fs/promises")
@@ -409,7 +529,7 @@ describe("TaskHistoryStore real cross-host locking", () => {
 
 	it("rejects settlement for a task absent from the cache without creating it", async () => {
 		const storagePath = await fs.mkdtemp(path.join(os.tmpdir(), "task-history-cache-miss-settlement-"))
-		const store = new TaskHistoryStore(storagePath)
+		const store = new TaskHistoryStore(storagePath, { writer: "legacy" })
 		const filePath = path.join(storagePath, "tasks", "missing-task", "history_item.json")
 
 		try {
@@ -439,8 +559,8 @@ describe("TaskHistoryStore real cross-host locking", () => {
 			run: (a: TaskHistoryStore, b: TaskHistoryStore, storagePath: string) => Promise<void>,
 		) {
 			const storagePath = await fs.mkdtemp(path.join(os.tmpdir(), "task-history-auto-title-"))
-			const storeA = new TaskHistoryStore(storagePath)
-			const storeB = new TaskHistoryStore(storagePath)
+			const storeA = new TaskHistoryStore(storagePath, { writer: "legacy" })
+			const storeB = new TaskHistoryStore(storagePath, { writer: "legacy" })
 			try {
 				await storeA.initialize()
 				await storeA.upsert(item("shared-task"))
