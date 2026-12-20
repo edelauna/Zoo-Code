@@ -328,7 +328,11 @@ describe("TaskHistoryStore real cross-host locking", () => {
 		}
 	})
 
-	it.each(["first", "second"])("changes neither record when the %s owner is foreign", async (foreign) => {
+	it.each([
+		{ foreign: "first", engine: "kernel" },
+		{ foreign: "second", engine: "kernel" },
+		{ foreign: "second", engine: "future-engine" },
+	])("changes neither record when the $foreign owner is $engine", async ({ foreign, engine }) => {
 		const storagePath = await fs.mkdtemp(path.join(os.tmpdir(), "task-history-foreign-pair-"))
 		const store = new TaskHistoryStore(storagePath, { writer: "legacy" })
 		try {
@@ -336,12 +340,13 @@ describe("TaskHistoryStore real cross-host locking", () => {
 			await store.upsert(item("first"))
 			await store.upsert(item("second"))
 			const foreignFile = path.join(storagePath, "tasks", foreign, "history_item.json")
-			await fs.writeFile(foreignFile, JSON.stringify({ ...item(foreign), engine: "kernel" }))
+			await fs.writeFile(foreignFile, JSON.stringify({ ...item(foreign), engine }))
 			const update = vi.fn((task: HistoryItem) => ({ ...task, task: "Changed" }))
 			await expect(store.atomicUpdatePair("first", "second", update, update)).rejects.toBeInstanceOf(
 				OwnershipRejectedError,
 			)
 			expect(update).not.toHaveBeenCalled()
+			expect(store.get(foreign)?.engine).toBe(engine)
 			for (const id of ["first", "second"]) {
 				const file = path.join(storagePath, "tasks", id, "history_item.json")
 				expect(JSON.parse(await fs.readFile(file, "utf8"))).toMatchObject({ task: id })
@@ -393,8 +398,9 @@ describe("TaskHistoryStore real cross-host locking", () => {
 				awaitingChildId: "child",
 			})
 
-			// The pair becomes eligible for legacy reconciliation again when
-			// the owner transfer completes and the group has a single owner.
+			expect(store.get(parent.id)?.engine).toBe("kernel")
+			// Restore a legacy-owned pair to exercise the existing ADR-0005
+			// roll-forward. Foreign reconciliation is covered separately.
 			await fs.writeFile(parentFile, JSON.stringify({ ...parent, engine: "legacy" }))
 			await fresh.initialize()
 			expect(fresh.get(parent.id)).toMatchObject({ status: "active", completedByChildId: child.id })

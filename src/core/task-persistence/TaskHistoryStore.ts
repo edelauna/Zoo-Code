@@ -246,11 +246,7 @@ export class TaskHistoryStore {
 			written = await this.writeTaskFile(merged, delta, existing ? undefined : this.writer)
 		} catch (error) {
 			if (error instanceof DeltaRejectedError || error instanceof OwnershipRejectedError) {
-				const diskItem = await this.readTaskFile(item.id)
-				if (diskItem?.id === item.id) {
-					this.cache.set(item.id, diskItem)
-				}
-				throw error
+				await this.refreshTaskFromDisk(item.id)
 			}
 			throw error
 		}
@@ -942,6 +938,10 @@ export class TaskHistoryStore {
 
 	// ────────────────────────────── Private: fs.watch ──────────────────────────────
 
+	private async refreshTaskFromDisk(taskId: string): Promise<void> {
+		const disk = await this.readTaskFile(taskId)
+		if (disk?.id === taskId) this.cache.set(taskId, disk)
+	}
 	/**
 	 * Watch the tasks directory for changes from other instances.
 	 */
@@ -1175,10 +1175,13 @@ export class TaskHistoryStore {
 			for (const [index, taskId] of [firstId, secondId].entries()) {
 				const disk = diskRecords[index]
 				if (disk?.id !== taskId) {
-					throw new Error(`[TaskHistoryStore] atomicUpdatePair: ${taskId} not found on disk`)
+					throw new Error(`[TaskHistoryStore] atomicUpdatePair: ${taskId} missing or unreadable on disk`)
 				}
 				const owner = recordEngine(disk)
-				if (owner !== this.writer) throw new OwnershipRejectedError(taskId, owner, this.writer)
+				if (owner !== this.writer) {
+					this.cache.set(taskId, disk)
+					throw new OwnershipRejectedError(taskId, owner, this.writer)
+				}
 			}
 
 			const updatedFirst = firstUpdater(structuredClone(first))
@@ -1212,14 +1215,16 @@ export class TaskHistoryStore {
 			const mergedFirst = { ...first, ...updatedFirst }
 			const mergedSecond = { ...second, ...updatedSecond }
 
-			const writtenFirst = await this.writeTaskFile(mergedFirst, this.buildDelta(firstId, first, updatedFirst))
+			let writtenFirst: HistoryItem | undefined
 			let writtenSecond: HistoryItem
 			try {
+				writtenFirst = await this.writeTaskFile(mergedFirst, this.buildDelta(firstId, first, updatedFirst))
 				writtenSecond = await this.writeTaskFile(mergedSecond, this.buildDelta(secondId, second, updatedSecond))
 			} catch (error) {
-				// The first record is committed. Keep it in the cache and let
-				// ADR-0005 reconciliation roll the handoff forward when eligible.
-				this.cache.set(firstId, writtenFirst)
+				// Keep any committed first record in the cache. ADR-0005
+				// reconciliation can roll an eligible handoff forward.
+				if (writtenFirst) this.cache.set(firstId, writtenFirst)
+				if (error instanceof OwnershipRejectedError) await this.refreshTaskFromDisk(error.taskId)
 				throw error
 			}
 

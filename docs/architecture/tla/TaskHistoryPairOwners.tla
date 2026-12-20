@@ -7,7 +7,8 @@
    Expected: removal of either guard violates an invariant.
    Cost: one pair, one prospective owner change.
    Findings: each weakened config violates its guard invariant.
-   Review ratchet: covered 0, added 0, gap 0. *)
+   Fork PR #77 review: a negative control checks cache publication.
+   Review ratchet: covered 0, added 1, gap 0. *)
 CONSTANT Mode
 VARIABLES initialOwner, owner, phase, first, second, cacheFirst
 vars == <<initialOwner, owner, phase, first, second, cacheFirst>>
@@ -39,7 +40,7 @@ SecondWrite ==
     /\ phase = "first-committed"
     /\ second' = (owner = "legacy" \/ Mode = "NoRevalidate")
     /\ phase' = IF second' THEN "done" ELSE "rejected"
-    /\ cacheFirst' = TRUE
+    /\ cacheFirst' = (Mode # "NoCachePrefix")
     /\ UNCHANGED <<initialOwner, owner, first>>
 
 Next == Preflight \/ CommitFirst \/ PeerChange \/ SecondWrite
