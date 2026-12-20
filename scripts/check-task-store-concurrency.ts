@@ -1,4 +1,4 @@
-import type { HistoryItem } from "../packages/types/src/history"
+import type { HistoryItem, TaskEngine } from "../packages/types/src/history"
 
 import {
 	abandonDelegatedChild,
@@ -10,6 +10,7 @@ import {
 	computeHistoryDelta,
 	DeltaRejectedError,
 	mergeHistoryDelta,
+	OwnershipRejectedError,
 } from "../src/core/task-persistence/taskStoreConcurrency"
 
 const hosts = ["A", "B"] as const
@@ -69,6 +70,7 @@ interface ModelState {
 interface OperationSpec {
 	id: OperationId
 	host: Host
+	writer?: TaskEngine
 	externalSnapshot?: boolean
 	allowRefreshAfterRead?: boolean
 	publishCacheAtEnd?: boolean
@@ -87,7 +89,8 @@ interface Scenario {
 	name: string
 	initialRecords?: RecordMap
 	operations: OperationSpec[]
-	targetViolation?: { issue: "#1469" | "#1021"; message: string; expectedActions: string[] }
+	skipWriterGuard?: boolean
+	targetViolation?: { issue: "#1469" | "#1021" | "LIFE-GAP-001"; message: string; expectedActions: string[] }
 	check(state: ModelState): string[]
 }
 
@@ -108,6 +111,7 @@ const commonInvariantNames = [
 	"MCP ranked cursor ownership",
 	"pair write order",
 	"whole-delta rejection",
+	"locked delta writer ownership",
 ] as const
 const expectedPhases = ["read", "prepare", "revalidate", "commit", "refresh", "reject", "fail"] as const
 const semanticLandmarks = {
@@ -450,10 +454,12 @@ function nextSteps(state: ModelState, scenario: Scenario): TraceStep[] {
 								next.disk[targetWrite.taskId],
 								targetWrite.incoming,
 								targetWrite.delta,
+								scenario.skipWriterGuard ? "legacy" : (spec.writer ?? "legacy"),
 							)
 							target.phase = "revalidated"
 						} catch (error) {
-							if (!(error instanceof DeltaRejectedError)) throw error
+							if (!(error instanceof DeltaRejectedError || error instanceof OwnershipRejectedError))
+								throw error
 							target.phase = "rejected"
 							delete next.locks[targetWrite.taskId]
 							delete next.hostMutexes[spec.host]
@@ -567,6 +573,15 @@ function commonViolations(state: ModelState, scenario: Scenario): string[] {
 	}
 	for (const commit of state.commits) {
 		if (commit.previous) {
+			const operation = scenario.operations.find(({ id }) => id === commit.operationId)
+			if (
+				!scenario.skipWriterGuard &&
+				!operation?.kind &&
+				((commit.previous.engine ?? "legacy") !== (operation?.writer ?? "legacy") ||
+					commit.previous.engine !== commit.next.engine)
+			) {
+				violations.push(`${commit.operationId} wrote a record outside its ownership`)
+			}
 			for (const [key, value] of Object.entries(commit.previous)) {
 				if (!(key in commit.delta) && !deepEqual(value, commit.next[key as keyof HistoryItem])) {
 					violations.push(`${commit.operationId} lost disk field ${key} absent from its delta`)
@@ -657,6 +672,12 @@ function formatTrace(scenario: Scenario, message: string, trace: TraceStep[]): s
 }
 
 function targetViolation(state: ModelState, scenario: Scenario): string | undefined {
+	if (
+		scenario.targetViolation?.issue === "LIFE-GAP-001" &&
+		state.commits.some((commit) => commit.operationId === "metadata-b" && commit.previous?.engine === "legacy")
+	) {
+		return scenario.targetViolation.message
+	}
 	if (scenario.targetViolation?.issue === "#1469") {
 		const completionDone = state.operations["complete-a"]?.phase === "done"
 		const redelegationDone = state.operations["redelegate-b"]?.phase === "done"
@@ -766,7 +787,33 @@ function runScenario(scenario: Scenario): {
 	return { states: visited.size, witness, phases, landmarks }
 }
 
+const foreignWriter = { ...operationSpecs["metadata-b"], writer: "kernel" } as const
+const legacyOwnedParent = { parent: item("parent", { engine: "legacy" }) }
+
 const scenarios: Scenario[] = [
+	{
+		name: "foreign engine write rejection",
+		initialRecords: legacyOwnedParent,
+		operations: [foreignWriter],
+		check: (state) => (state.commits.length ? ["foreign write reached disk"] : []),
+	},
+	{
+		name: "foreign engine write with ownership guard removed",
+		initialRecords: legacyOwnedParent,
+		operations: [foreignWriter],
+		skipWriterGuard: true,
+		targetViolation: {
+			issue: "LIFE-GAP-001",
+			message: "kernel writer committed a delta to a legacy task",
+			expectedActions: [
+				"metadata-b.read",
+				"metadata-b.prepare",
+				"metadata-b.revalidate(parent)",
+				"metadata-b.commit(parent)",
+			],
+		},
+		check: () => [],
+	},
 	{
 		name: "MCP reset vs old generation snapshot",
 		operations: [

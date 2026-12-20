@@ -1,6 +1,6 @@
 import type { HistoryItem } from "@roo-code/types"
 
-import { DeltaRejectedError, mergeHistoryDelta } from "../taskStoreConcurrency"
+import { DeltaRejectedError, mergeHistoryDelta, OwnershipRejectedError } from "../taskStoreConcurrency"
 
 function item(status: HistoryItem["status"]): HistoryItem {
 	return {
@@ -15,13 +15,37 @@ function item(status: HistoryItem["status"]): HistoryItem {
 	}
 }
 
+describe("locked delta ownership", () => {
+	it.each(["kernel", "future", null, 0, undefined])("rejects a present foreign or invalid engine %s", (engine) => {
+		const legacyView = item("active")
+		expect(() => mergeHistoryDelta({ ...legacyView, engine }, legacyView, { task: "changed" }, "legacy")).toThrow(
+			OwnershipRejectedError,
+		)
+	})
+
+	it("lets a legacy writer update a row with no ownership marker", () => {
+		const record = item("active")
+		const updated = mergeHistoryDelta(record, record, { task: "changed" }, "legacy")
+		expect(updated.task).toBe("changed")
+		expect(updated).not.toHaveProperty("engine")
+	})
+
+	it("rejects attempts to transfer an owned row or create a foreign row", () => {
+		const record = { ...item("active"), engine: "legacy" } as const
+		expect(() => mergeHistoryDelta(record, record, { engine: "kernel" }, "legacy")).toThrow(OwnershipRejectedError)
+		expect(() => mergeHistoryDelta(null, { ...record, engine: "kernel" }, {}, "legacy")).toThrow(
+			OwnershipRejectedError,
+		)
+	})
+})
+
 describe("mergeHistoryDelta", () => {
 	it("rejects an explicit undefined status that would revive a completed task", () => {
 		const disk = item("completed")
 		const incoming = { ...disk, status: undefined, mode: "must-not-commit" }
 
 		expect(() =>
-			mergeHistoryDelta(disk, incoming, { id: disk.id, status: undefined, mode: "must-not-commit" }),
+			mergeHistoryDelta(disk, incoming, { id: disk.id, status: undefined, mode: "must-not-commit" }, "legacy"),
 		).toThrow(DeltaRejectedError)
 		expect(disk.status).toBe("completed")
 		expect("mode" in disk).toBe(false)
@@ -31,7 +55,7 @@ describe("mergeHistoryDelta", () => {
 		const disk = item(undefined)
 		const incoming = { ...disk, status: undefined }
 
-		expect(mergeHistoryDelta(disk, incoming, { id: disk.id, status: undefined }).status).toBe("active")
+		expect(mergeHistoryDelta(disk, incoming, { id: disk.id, status: undefined }, "legacy").status).toBe("active")
 	})
 })
 
@@ -41,7 +65,7 @@ describe("MCP attachment delta normalization", () => {
 		(value) => {
 			const disk = { ...item("active"), attachedMcpToolNames: value }
 			const incoming = { ...item("active"), attachedMcpToolNames: ["mcp--catalog--new"] }
-			expect(mergeHistoryDelta(disk, incoming, incoming).attachedMcpToolNames).toEqual(
+			expect(mergeHistoryDelta(disk, incoming, incoming, "legacy").attachedMcpToolNames).toEqual(
 				Array.isArray(value) && value.includes("mcp--catalog--old")
 					? ["mcp--catalog--old", "mcp--catalog--new"]
 					: ["mcp--catalog--new"],

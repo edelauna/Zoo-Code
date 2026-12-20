@@ -1,7 +1,22 @@
 import deepEqual from "fast-deep-equal"
-import { attachedMcpToolNamesSchema, historyItemSchema, type HistoryItem } from "@roo-code/types"
+import { attachedMcpToolNamesSchema, historyItemSchema, type HistoryItem, type TaskEngine } from "@roo-code/types"
 
 import { type HistoryItemStatus, VALID_TASK_STATUS_TRANSITIONS } from "./taskLifecycle"
+
+export function recordEngine(item: { engine?: unknown }): unknown {
+	return Object.hasOwn(item, "engine") ? item.engine : "legacy"
+}
+
+export class OwnershipRejectedError extends Error {
+	constructor(
+		public readonly taskId: string,
+		public readonly diskEngine: unknown,
+		public readonly writer: TaskEngine,
+	) {
+		super(`Task ${taskId} rejected a write from the ${writer} engine`)
+		this.name = "OwnershipRejectedError"
+	}
+}
 
 export class DeltaRejectedError extends Error {
 	constructor(
@@ -28,11 +43,23 @@ export function computeHistoryDelta(cached: HistoryItem, incoming: Partial<Histo
 	return delta
 }
 
-export function mergeHistoryDelta(existing: unknown, incoming: HistoryItem, delta: Partial<HistoryItem>): HistoryItem {
+export function mergeHistoryDelta(
+	existing: unknown,
+	incoming: HistoryItem,
+	delta: Partial<HistoryItem>,
+	writer: TaskEngine,
+): HistoryItem {
 	if (!existing || typeof existing !== "object" || !("id" in existing)) {
+		if (incoming.engine !== undefined && incoming.engine !== writer) {
+			throw new OwnershipRejectedError(incoming.id, incoming.engine, writer)
+		}
 		return incoming
 	}
 	const disk = existing as HistoryItem
+	const diskEngine = recordEngine(disk)
+	if (diskEngine !== writer || (Object.hasOwn(delta, "engine") && delta.engine !== disk.engine)) {
+		throw new OwnershipRejectedError(disk.id, diskEngine, writer)
+	}
 	const normalizedDelta = { ...delta }
 	if ("status" in delta) {
 		const diskStatus: HistoryItemStatus = disk.status ?? "active"

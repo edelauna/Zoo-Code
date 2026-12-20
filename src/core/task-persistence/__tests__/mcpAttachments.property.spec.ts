@@ -12,7 +12,7 @@ it("never removes a committed MCP name through any pair of delayed snapshots", (
 			const committed = new Set<string>()
 			for (const snapshot of [first, second]) {
 				const incoming = { ...base, attachedMcpToolNames: snapshot }
-				disk = mergeHistoryDelta(disk, incoming, { attachedMcpToolNames: snapshot })
+				disk = mergeHistoryDelta(disk, incoming, { attachedMcpToolNames: snapshot }, "legacy")
 				for (const name of snapshot) committed.add(name)
 				expect(new Set(disk.attachedMcpToolNames)).toEqual(committed)
 			}
@@ -61,7 +61,7 @@ it("keeps only current generation names through every order of reset and delayed
 						for (const name of snapshot.attachedMcpToolNames ?? []) names.add(name)
 					}
 					// Each host can retain the original cache after another host commits.
-					disk = mergeHistoryDelta(disk, snapshot, computeHistoryDelta(base, snapshot))
+					disk = mergeHistoryDelta(disk, snapshot, computeHistoryDelta(base, snapshot), "legacy")
 					expect(disk.mcpToolSelectionEpoch ?? 0).toBe(epoch)
 					expect(disk.mcpToolSelectionMessageIndex ?? -1).toBe(cursor)
 					expect(new Set(disk.attachedMcpToolNames)).toEqual(names)
@@ -85,7 +85,7 @@ it.each([undefined, null, "bad", "99", {}, [], -2, 0.5, NaN, Infinity, -1, 0, 4]
 		for (const snapshotCursor of [-1, 0, 2, 5]) {
 			const incoming = { ...base, mcpToolSelectionMessageIndex: snapshotCursor }
 			const disk = { ...base, mcpToolSelectionMessageIndex: rawCursor }
-			const result = mergeHistoryDelta(disk, incoming, computeHistoryDelta(base, incoming))
+			const result = mergeHistoryDelta(disk, incoming, computeHistoryDelta(base, incoming), "legacy")
 			const valid = typeof rawCursor === "number" && Number.isInteger(rawCursor) && rawCursor >= -1
 			expect(result.mcpToolSelectionMessageIndex).toBe(
 				valid ? Math.max(rawCursor, snapshotCursor) : snapshotCursor,
@@ -113,7 +113,7 @@ it("orders cursors by cursor generation and keeps same-epoch names", () => {
 						mcpToolSelectionMessageIndex: snapshotCursor,
 						mcpToolSelectionCursorEpoch: snapshotGeneration,
 					}
-					const result = mergeHistoryDelta(disk, incoming, computeHistoryDelta(base, incoming))
+					const result = mergeHistoryDelta(disk, incoming, computeHistoryDelta(base, incoming), "legacy")
 					const diskGeneration = typeof rawDiskGeneration === "number" ? rawDiskGeneration : 0
 					const expected =
 						snapshotGeneration < diskGeneration
