@@ -68,14 +68,14 @@ Before parent message writes, `reopenParentFromDelegation` calls the pure `compl
 
 ## Shared-store concurrency model
 
-The locked delta path uses the persisted task owner. The model adds a kernel writer trying to update an existing legacy record and checks that the write does not commit. Its negative case substitutes the legacy writer for the guard to demonstrate the missing ownership check. This boundary covers upsert-style delta writes. Direct title, pending-action settlement, delete, and repair paths are tracked in later Phase 1 tickets.
+The locked delta path uses the persisted task owner. The model adds a kernel writer trying to update an existing legacy record and checks that the write does not commit. Its negative case substitutes the legacy writer for the guard to demonstrate the missing ownership check. This boundary covers upsert-style delta writes. Direct title, pending-action settlement, delete, and repair paths are tracked in later Phase 1 tickets. A missing file can be classified as a recreation while the cache still identifies it. Deletion and durable recovery rules must address later writes after cache eviction.
 
 The same `pnpm lifecycle:model-check` command also runs a second bounded explorer over two `TaskHistoryStore` hosts. It imports the production `computeHistoryDelta` and `mergeHistoryDelta` functions, so its semantics match the store rather than assuming coherent caches or transactional pair writes:
 
 - each host has an independent cache and host-local mutex;
 - store read/update operations hold the host mutex, while live-task snapshots used by completion and message saves may outlive it;
 - a write delta is computed relative to that host's cache;
-- revalidation under the per-file disk lock checks only status-transition legality;
+- revalidation under the per-file disk lock checks the writing engine, rejects owner-changing deltas, and checks status-transition legality;
 - the rejected-delegation settlement compare-and-clear decides inside the disk merge callback, so a replacement action persisted by another host is never cleared;
 - fields absent from the delta preserve the current disk value, `childIds` are unioned, MCP selection fields follow `mergeHistoryDelta` in `taskStoreConcurrency.ts`, and other same-field conflicts are last-writer-wins except for the creation-time engine marker;
 - `atomicUpdatePair` commits its files in order, with another host able to act between file commits;

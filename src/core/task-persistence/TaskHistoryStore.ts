@@ -246,7 +246,7 @@ export class TaskHistoryStore {
 		} catch (error) {
 			if (error instanceof DeltaRejectedError || error instanceof OwnershipRejectedError) {
 				const diskItem = await this.readTaskFile(item.id)
-				if (diskItem) {
+				if (diskItem?.id === item.id) {
 					this.cache.set(item.id, diskItem)
 				}
 				throw error

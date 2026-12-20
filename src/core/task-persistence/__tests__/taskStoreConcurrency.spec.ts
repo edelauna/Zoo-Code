@@ -35,6 +35,18 @@ describe("locked delta ownership", () => {
 		expect(updated).not.toHaveProperty("engine")
 	})
 
+	it("accepts the persisted marker but does not add an explicit legacy marker", () => {
+		const oldRecord = item("active")
+		const owned = { ...oldRecord, engine: "legacy" } as const
+		expect(mergeHistoryDelta(owned, owned, { engine: "legacy", task: "changed" }, "legacy")).toMatchObject({
+			engine: "legacy",
+			task: "changed",
+		})
+		expect(() => mergeHistoryDelta(oldRecord, oldRecord, { engine: "legacy" }, "legacy")).toThrow(
+			OwnershipRejectedError,
+		)
+	})
+
 	it("rejects attempts to transfer an owned row or create a foreign row", () => {
 		const record = { ...item("active"), engine: "legacy" } as const
 		expect(() => mergeHistoryDelta(record, record, { engine: "kernel" }, "legacy")).toThrow(OwnershipRejectedError)

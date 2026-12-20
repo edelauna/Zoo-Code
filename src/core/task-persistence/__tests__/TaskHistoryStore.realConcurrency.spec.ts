@@ -228,6 +228,25 @@ describe("TaskHistoryStore real cross-host locking", () => {
 		}
 	})
 
+	it("lets the legacy writer recreate an unmarked cached record without stamping it", async () => {
+		const storagePath = await fs.mkdtemp(path.join(os.tmpdir(), "task-history-own-recreate-"))
+		const store = new TaskHistoryStore(storagePath, { writer: "legacy" })
+		try {
+			const record = item("legacy-recreate")
+			const directory = path.join(storagePath, "tasks", record.id)
+			await fs.mkdir(directory, { recursive: true })
+			const file = path.join(directory, "history_item.json")
+			await fs.writeFile(file, JSON.stringify(record))
+			await store.initialize()
+			await fs.unlink(file)
+			await store.upsert({ ...record, task: "Updated" })
+			expect(JSON.parse(await fs.readFile(file, "utf8"))).toEqual({ ...record, task: "Updated" })
+		} finally {
+			store.dispose()
+			await fs.rm(storagePath, { recursive: true, force: true })
+		}
+	})
+
 	it("rejects recreation of a cached legacy record by a kernel writer", async () => {
 		const storagePath = await fs.mkdtemp(path.join(os.tmpdir(), "task-history-foreign-recreate-"))
 		const store = new TaskHistoryStore(storagePath, { writer: "kernel" })

@@ -1,5 +1,5 @@
 ---- MODULE TaskHistoryWriteGuard ----
-(* Source: mergeHistoryDelta reads the disk record under safeWriteJson.
+(* Source: writeTaskFile and mergeHistoryDelta read the record under safeWriteJson.
    Sink: the write commits the result of the merge.
    Failure: the wrong engine writes, or a delta changes ownership.
    Invariant: only the current disk owner writes without changing owner.
@@ -31,7 +31,8 @@ CheckedOwner ==
 
 CanWrite ==
     IF disk = "missing" THEN
-        Mode = "NoRecreateCheck" \/ cached = "missing" \/ Owner(cached) = writer
+        IF cached = "missing" THEN delta \in {"unchanged", writer}
+        ELSE Mode = "NoRecreateCheck" \/ Owner(cached) = writer
     ELSE
         /\ (Mode = "NoOwner" \/ CheckedOwner = writer)
         /\ (Mode = "ChangeOwner" \/ delta \in {"unchanged", disk})

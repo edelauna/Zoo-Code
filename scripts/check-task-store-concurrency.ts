@@ -90,7 +90,7 @@ interface Scenario {
 	initialRecords?: RecordMap
 	operations: OperationSpec[]
 	skipWriterGuard?: boolean
-	targetViolation?: { issue: "#1469" | "#1021" | "LIFE-GAP-001"; message: string; expectedActions: string[] }
+	targetViolation?: { issue: "#1469" | "#1021" | "ADR-0007 engine guard"; message: string; expectedActions: string[] }
 	check(state: ModelState): string[]
 }
 
@@ -673,7 +673,7 @@ function formatTrace(scenario: Scenario, message: string, trace: TraceStep[]): s
 
 function targetViolation(state: ModelState, scenario: Scenario): string | undefined {
 	if (
-		scenario.targetViolation?.issue === "LIFE-GAP-001" &&
+		scenario.targetViolation?.issue === "ADR-0007 engine guard" &&
 		state.commits.some((commit) => commit.operationId === "metadata-b" && commit.previous?.engine === "legacy")
 	) {
 		return scenario.targetViolation.message
@@ -798,12 +798,23 @@ const scenarios: Scenario[] = [
 		check: (state) => (state.commits.length ? ["foreign write reached disk"] : []),
 	},
 	{
+		name: "delta cannot change an engine marker",
+		initialRecords: legacyOwnedParent,
+		operations: [
+			{
+				...operationSpecs["metadata-a"],
+				buildWrites: (snapshot) => [{ ...getRequired(snapshot, "parent"), engine: "kernel" }],
+			},
+		],
+		check: (state) => (state.commits.length ? ["owner-changing delta reached disk"] : []),
+	},
+	{
 		name: "foreign engine write with ownership guard removed",
 		initialRecords: legacyOwnedParent,
 		operations: [foreignWriter],
 		skipWriterGuard: true,
 		targetViolation: {
-			issue: "LIFE-GAP-001",
+			issue: "ADR-0007 engine guard",
 			message: "kernel writer committed a delta to a legacy task",
 			expectedActions: [
 				"metadata-b.read",
