@@ -1,21 +1,7 @@
 import deepEqual from "fast-deep-equal"
-import {
-	attachedMcpToolNamesSchema,
-	historyItemSchema,
-	type HistoryItem,
-	type TaskEngine,
-	type TaskOrigin,
-} from "@roo-code/types"
+import { attachedMcpToolNamesSchema, historyItemSchema, type HistoryItem } from "@roo-code/types"
 
 import { type HistoryItemStatus, VALID_TASK_STATUS_TRANSITIONS } from "./taskLifecycle"
-
-export function recordEngine(item: Pick<HistoryItem, "engine">): TaskEngine {
-	return item.engine ?? "legacy"
-}
-
-export function recordOrigin(item: Pick<HistoryItem, "origin">): TaskOrigin {
-	return item.origin ?? "ide"
-}
 
 export class DeltaRejectedError extends Error {
 	constructor(

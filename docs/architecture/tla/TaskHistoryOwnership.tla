@@ -1,12 +1,15 @@
 ---- MODULE TaskHistoryOwnership ----
 (* Source: a persisted engine marker at historyItemSchema.
-   Sink: recordEngine on a successfully parsed history item.
+   Sink: the engine marker on a parsed history item.
    Failure: a present marker becomes legacy or is silently lost.
-   Invariant: preserve known owners, default absent, reject unknown.
+   Invariant: preserve known and absent markers, reject unknown.
    Expected: pre-change parsing loses the engine field.
    Cost: three configs, four input states per config.
    Findings: Strip and Catch lose a present marker. Strict preserves it.
-   Review ratchet: covered 0, added 0, gap 0. *)
+   The model checks the abstract contract. Vitest checks the actual schema.
+   Review ratchet: covered 0, added 0, gap 1.
+   Fork PR #74, Claude round 1: the schema is outside this model.
+   Use disjoint parser cases. Check the actual enum inputs in Vitest. *)
 CONSTANT Mode
 VARIABLE marker
 
@@ -15,15 +18,11 @@ Next == UNCHANGED marker
 Spec == Init /\ [][Next]_marker
 
 Parsed ==
-    CASE Mode = "Strip" -> "absent"
-      [] Mode = "Catch" /\ marker = "unknown" -> "absent"
-      [] marker = "unknown" -> "rejected"
-      [] OTHER -> marker
-
-ReadOwner == IF Parsed = "absent" THEN "legacy" ELSE Parsed
+    IF Mode = "Strip" THEN "absent"
+    ELSE IF marker = "unknown" THEN
+        IF Mode = "Catch" THEN "absent" ELSE "rejected"
+    ELSE marker
 
 OwnerPreserved ==
-    CASE marker = "absent" -> ReadOwner = "legacy"
-      [] marker = "unknown" -> ReadOwner = "rejected"
-      [] OTHER -> ReadOwner = marker
+    IF marker = "unknown" THEN Parsed = "rejected" ELSE Parsed = marker
 ====

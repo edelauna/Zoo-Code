@@ -72,6 +72,13 @@ describe("historyItemSchema", () => {
 		expect(historyItemSchema.safeParse({ ...baseItem, engine }).success).toBe(false)
 	})
 
+	it.each([{ origin: "browser" }, { kind: "unknown-kind" }])(
+		"rejects an unsupported ownership field %j",
+		(fields) => {
+			expect(historyItemSchema.safeParse({ ...baseItem, ...fields }).success).toBe(false)
+		},
+	)
+
 	it("keeps a user-assigned title", () => {
 		expect(historyItemSchema.parse({ ...baseItem, title: "Renamed" }).title).toBe("Renamed")
 	})

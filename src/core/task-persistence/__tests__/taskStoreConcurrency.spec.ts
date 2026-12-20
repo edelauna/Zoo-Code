@@ -1,6 +1,6 @@
-import { historyItemSchema, type HistoryItem } from "@roo-code/types"
+import type { HistoryItem } from "@roo-code/types"
 
-import { DeltaRejectedError, mergeHistoryDelta, recordEngine, recordOrigin } from "../taskStoreConcurrency"
+import { DeltaRejectedError, mergeHistoryDelta } from "../taskStoreConcurrency"
 
 function item(status: HistoryItem["status"]): HistoryItem {
 	return {
@@ -14,22 +14,6 @@ function item(status: HistoryItem["status"]): HistoryItem {
 		status,
 	}
 }
-
-describe("task ownership readers", () => {
-	it.each([
-		{ marker: {}, engine: "legacy", origin: "ide" },
-		{ marker: { engine: "legacy", origin: "ide" }, engine: "legacy", origin: "ide" },
-		{ marker: { engine: "kernel", origin: "acp" }, engine: "kernel", origin: "acp" },
-	])("reads the owner of a valid persisted record", ({ marker, engine, origin }) => {
-		const record = historyItemSchema.parse({ ...item(undefined), ...marker })
-		expect(recordEngine(record)).toBe(engine)
-		expect(recordOrigin(record)).toBe(origin)
-	})
-
-	it("rejects a future owner before it can default to legacy", () => {
-		expect(historyItemSchema.safeParse({ ...item(undefined), engine: "browser" }).success).toBe(false)
-	})
-})
 
 describe("mergeHistoryDelta", () => {
 	it("rejects an explicit undefined status that would revive a completed task", () => {
