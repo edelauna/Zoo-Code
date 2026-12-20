@@ -45,7 +45,8 @@ export type TaskOrigin = z.infer<typeof taskOriginSchema>
 export type TaskKind = z.infer<typeof taskKindSchema>
 
 export const historyItemSchema = z.object({
-	// Older records omit these markers. Readers treat an absent engine as legacy and an absent origin as IDE.
+	// Older records omit these markers. Readers must default an absent engine to legacy and an absent origin to IDE.
+	// An absent kind means the task kind has not been recorded.
 	engine: taskEngineSchema.optional(),
 	origin: taskOriginSchema.optional(),
 	kind: taskKindSchema.optional(),

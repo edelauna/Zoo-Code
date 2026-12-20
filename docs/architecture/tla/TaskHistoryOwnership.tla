@@ -8,7 +8,7 @@
    Findings: Strip and Catch lose a present marker. Strict preserves it.
    The model checks the abstract contract. Vitest checks the actual schema.
    Review ratchet: covered 0, added 0, gap 1.
-   Fork PR #74, Claude round 1: the schema is outside this model.
+   Fork PR #74 review: the schema is outside this model.
    Use disjoint parser cases. Check the actual enum inputs in Vitest. *)
 CONSTANT Mode
 VARIABLE marker
