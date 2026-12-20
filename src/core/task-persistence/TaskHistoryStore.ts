@@ -900,7 +900,10 @@ export class TaskHistoryStore {
 						existing === null && creationEngine !== undefined && item.engine === undefined
 							? { ...item, engine: creationEngine }
 							: item
-					written = mergeHistoryDelta(existing, incoming, delta)
+					const update = { ...delta }
+					// An upsert never changes the owner of an existing record.
+					if (existing !== null) delete update.engine
+					written = mergeHistoryDelta(existing, incoming, update)
 					return written
 				},
 			})

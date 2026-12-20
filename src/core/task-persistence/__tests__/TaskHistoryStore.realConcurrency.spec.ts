@@ -135,6 +135,25 @@ describe("TaskHistoryStore real cross-host locking", () => {
 		}
 	})
 
+	it("preserves a peer's owner when updates include a different or undefined marker", async () => {
+		const storagePath = await fs.mkdtemp(path.join(os.tmpdir(), "task-history-existing-owner-"))
+		const legacy = new TaskHistoryStore(storagePath, { writer: "legacy" })
+		const kernel = new TaskHistoryStore(storagePath, { writer: "kernel" })
+		try {
+			await Promise.all([legacy.initialize(), kernel.initialize()])
+			const record = item("owned")
+			await kernel.upsert(record)
+			await legacy.upsert({ ...record, engine: "legacy" })
+			expect(legacy.get(record.id)?.engine).toBe("kernel")
+			await legacy.upsert({ ...record, engine: undefined, task: "Updated" })
+			expect(legacy.get(record.id)).toMatchObject({ engine: "kernel", task: "Updated" })
+		} finally {
+			legacy.dispose()
+			kernel.dispose()
+			await fs.rm(storagePath, { recursive: true, force: true })
+		}
+	})
+
 	it("keeps the winning owner when two cold caches create the same record", async () => {
 		const storagePath = await fs.mkdtemp(path.join(os.tmpdir(), "task-history-writer-race-"))
 		const legacy = new TaskHistoryStore(storagePath, { writer: "legacy" })

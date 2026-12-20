@@ -6,7 +6,8 @@
    Expected: NoStamp loses the owner. CacheOnly can change it.
    Cost: two writers and one record.
    Findings: NoStamp loses ownership. CacheOnly permits a new stamp.
-   Review ratchet: covered 0, added 0, gap 0. *)
+   Fork PR #75 review: ExplicitDelta can replace the existing owner.
+   Review ratchet: covered 0, added 1, gap 0. *)
 CONSTANT Mode
 VARIABLES owner, first, oldRow
 
@@ -18,16 +19,20 @@ Init ==
     /\ owner = IF oldRow THEN "unmarked" ELSE "missing"
     /\ first = "none"
 
-Write(writer) ==
-    /\ first' = IF owner = "missing" THEN writer ELSE first
+Write(writer, marker) ==
+    /\ first' = IF owner = "missing" THEN
+                     IF marker = "omitted" THEN writer ELSE marker
+                 ELSE first
     /\ owner' =
         IF Mode = "CacheOnly" THEN writer
         ELSE IF owner = "missing" THEN
-            IF Mode = "NoStamp" THEN "unmarked" ELSE writer
+            IF marker # "omitted" THEN marker
+            ELSE IF Mode = "NoStamp" THEN "unmarked" ELSE writer
+        ELSE IF Mode = "ExplicitDelta" /\ marker # "omitted" THEN marker
         ELSE owner
     /\ UNCHANGED oldRow
 
-Next == \E writer \in Writers : Write(writer)
+Next == \E writer \in Writers, marker \in Writers \cup {"omitted"} : Write(writer, marker)
 Spec == Init /\ [][Next]_vars
 
 OwnerStable ==
