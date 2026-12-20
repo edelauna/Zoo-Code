@@ -8,9 +8,9 @@ import { taskMetadata } from "../taskMetadata"
 describe("MCP attachment history round trip", () => {
 	it("persists a reset through restart and ignores an old generation save", async () => {
 		const directory = await fs.mkdtemp(path.join(os.tmpdir(), "mcp-reset-"))
-		const store = new TaskHistoryStore(directory)
-		const peer = new TaskHistoryStore(directory)
-		const restored = new TaskHistoryStore(directory)
+		const store = new TaskHistoryStore(directory, { writer: "legacy" })
+		const peer = new TaskHistoryStore(directory, { writer: "legacy" })
+		const restored = new TaskHistoryStore(directory, { writer: "legacy" })
 		try {
 			const selection = new McpToolSelection(["mcp--catalog--initial"], async () => {})
 			const snapshot = () =>
@@ -60,8 +60,8 @@ describe("MCP attachment history round trip", () => {
 
 	it.each([1, 7])("keeps the ranked cursor through disk reload with window %s", async (searchTurns) => {
 		const directory = await fs.mkdtemp(path.join(os.tmpdir(), "mcp-cursor-"))
-		const store = new TaskHistoryStore(directory)
-		const restored = new TaskHistoryStore(directory)
+		const store = new TaskHistoryStore(directory, { writer: "legacy" })
+		const restored = new TaskHistoryStore(directory, { writer: "legacy" })
 		try {
 			const { historyItem } = await taskMetadata({
 				taskId: "cursor",
@@ -107,9 +107,9 @@ describe("MCP attachment history round trip", () => {
 		"retains historical names after a delayed stale save (separate store: %s)",
 		async (separateStore) => {
 			const directory = await fs.mkdtemp(path.join(os.tmpdir(), "mcp-attachments-race-"))
-			const store = new TaskHistoryStore(directory)
-			const peer = new TaskHistoryStore(directory)
-			const restored = new TaskHistoryStore(directory)
+			const store = new TaskHistoryStore(directory, { writer: "legacy" })
+			const peer = new TaskHistoryStore(directory, { writer: "legacy" })
+			const restored = new TaskHistoryStore(directory, { writer: "legacy" })
 			try {
 				const { historyItem } = await taskMetadata({
 					taskId: "attachment-task",
@@ -156,8 +156,8 @@ describe("MCP attachment history round trip", () => {
 		"preserves $names across a store restart",
 		async ({ names }) => {
 			const directory = await fs.mkdtemp(path.join(os.tmpdir(), "mcp-attachments-"))
-			const store = new TaskHistoryStore(directory)
-			const restored = new TaskHistoryStore(directory)
+			const store = new TaskHistoryStore(directory, { writer: "legacy" })
+			const restored = new TaskHistoryStore(directory, { writer: "legacy" })
 			try {
 				const { historyItem } = await taskMetadata({
 					taskId: "attachment-task",

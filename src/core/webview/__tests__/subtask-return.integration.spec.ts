@@ -226,7 +226,7 @@ describe("subtask return production contract (#2677)", () => {
 		else child.denyAsk()
 		expect(await presenting).toBeUndefined()
 
-		const fresh = new TaskHistoryStore(storage)
+		const fresh = new TaskHistoryStore(storage, { writer: "legacy" })
 		try {
 			await fresh.reconcile({ forceRefresh: true })
 			if (approved) {

@@ -63,8 +63,8 @@ describe("TaskHistoryStore cross-instance safety", () => {
 	beforeEach(async () => {
 		tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "task-history-cross-"))
 		// Two stores pointing at the same globalStoragePath (simulating two VS Code windows)
-		storeA = new TaskHistoryStore(tmpDir)
-		storeB = new TaskHistoryStore(tmpDir)
+		storeA = new TaskHistoryStore(tmpDir, { writer: "legacy" })
+		storeB = new TaskHistoryStore(tmpDir, { writer: "legacy" })
 	})
 
 	afterEach(async () => {
@@ -222,7 +222,7 @@ describe("TaskHistoryStore cross-instance safety", () => {
 		vi.mocked(safeWriteJson).mockRejectedValueOnce(lockError)
 
 		await expect(storeA.clearPendingActionIfMatching(cached.id, pendingAction.actionId)).rejects.toBe(lockError)
-		expect(storeA.get(cached.id)).toEqual(cached)
+		expect(storeA.get(cached.id)).toEqual({ ...cached, engine: "legacy" })
 	})
 
 	it("evicts stale cache state when the disk record is invalid without recreating it", async () => {

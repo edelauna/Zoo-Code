@@ -211,7 +211,7 @@ describe("safeWriteJson subprocess interruption fault injection", () => {
 			const expected = boundary === "before-commit" ? committed : replacement
 			// Fresh startup must discover a missing history record before any writer runs.
 			if (fileName === "history_item.json") {
-				const store = new TaskHistoryStore(tempDir)
+				const store = new TaskHistoryStore(tempDir, { writer: "legacy" })
 				try {
 					await store.initialize()
 					expect(store.get("restart-task")).toEqual(expected)
