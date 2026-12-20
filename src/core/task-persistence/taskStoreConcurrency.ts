@@ -49,11 +49,14 @@ export function mergeHistoryDelta(
 	delta: Partial<HistoryItem>,
 	writer: TaskEngine,
 ): HistoryItem {
-	if (!existing || typeof existing !== "object" || !("id" in existing)) {
+	if (existing === null || existing === undefined) {
 		if (incoming.engine !== undefined && incoming.engine !== writer) {
 			throw new OwnershipRejectedError(incoming.id, incoming.engine, writer)
 		}
 		return incoming
+	}
+	if (typeof existing !== "object" || !("id" in existing) || existing.id !== incoming.id) {
+		throw new OwnershipRejectedError(incoming.id, undefined, writer)
 	}
 	const disk = existing as HistoryItem
 	const diskEngine = recordEngine(disk)

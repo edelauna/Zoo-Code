@@ -227,6 +227,41 @@ describe("TaskHistoryStore real cross-host locking", () => {
 		}
 	})
 
+	it("rejects recreation of a cached legacy record by a kernel writer", async () => {
+		const storagePath = await fs.mkdtemp(path.join(os.tmpdir(), "task-history-foreign-recreate-"))
+		const store = new TaskHistoryStore(storagePath, { writer: "kernel" })
+		try {
+			const record = item("legacy-recreate")
+			const directory = path.join(storagePath, "tasks", record.id)
+			await fs.mkdir(directory, { recursive: true })
+			const file = path.join(directory, "history_item.json")
+			await fs.writeFile(file, JSON.stringify(record))
+			await store.initialize()
+			expect(store.get(record.id)?.id).toBe(record.id)
+			await fs.unlink(file)
+			await expect(store.upsert(record)).rejects.toBeInstanceOf(OwnershipRejectedError)
+			await expect(fs.readFile(file)).rejects.toMatchObject({ code: "ENOENT" })
+			expect(store.get(record.id)).toBeUndefined()
+		} finally {
+			store.dispose()
+			await fs.rm(storagePath, { recursive: true, force: true })
+		}
+	})
+
+	it("rejects an explicit owner removal by the current writer", async () => {
+		const storagePath = await fs.mkdtemp(path.join(os.tmpdir(), "task-history-remove-owner-"))
+		const store = new TaskHistoryStore(storagePath, { writer: "legacy" })
+		try {
+			const record = item("keep-owner")
+			await store.upsert(record)
+			await expect(store.upsert({ ...record, engine: undefined })).rejects.toBeInstanceOf(OwnershipRejectedError)
+			expect(store.get(record.id)?.engine).toBe("legacy")
+		} finally {
+			store.dispose()
+			await fs.rm(storagePath, { recursive: true, force: true })
+		}
+	})
+
 	it("keeps the winning owner when two cold caches create the same record", async () => {
 		const storagePath = await fs.mkdtemp(path.join(os.tmpdir(), "task-history-writer-race-"))
 		const legacy = new TaskHistoryStore(storagePath, { writer: "legacy" })

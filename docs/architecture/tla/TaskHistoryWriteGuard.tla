@@ -4,9 +4,10 @@
    Failure: the wrong engine writes, or a delta changes ownership.
    Invariant: only the current disk owner writes without changing owner.
    Expected: dropping the guard permits a foreign commit.
-   Cost: two writers and five disk marker values.
-   Findings: all four weakened configs violate the owner invariant.
-   Review ratchet: covered 0, added 0, gap 0. *)
+   Cost: two writers and six disk states, including a missing file.
+   Findings: each weakened config violates an ownership invariant.
+   Fork PR #76 review: a missing file still has a cached owner.
+   Review ratchet: covered 0, added 1, gap 0. *)
 CONSTANT Mode
 VARIABLES disk, cached, writer, delta
 Writers == {"legacy", "kernel"}
@@ -14,8 +15,8 @@ Markers == Writers \cup {"absent", "null", "unknown"}
 vars == <<disk, cached, writer, delta>>
 
 Init ==
-    /\ disk \in Markers
-    /\ cached \in Markers
+    /\ disk \in Markers \cup {"missing"}
+    /\ cached \in Markers \cup {"missing"}
     /\ writer \in Writers
     /\ delta \in Markers \cup {"unchanged"}
 
@@ -30,10 +31,17 @@ CheckedOwner ==
     ELSE Owner(disk)
 
 CanWrite ==
-    /\ (Mode = "NoOwner" \/ CheckedOwner = writer)
-    /\ (Mode = "ChangeOwner" \/ delta \in {"unchanged", disk})
+    IF disk = "missing" THEN
+        Mode = "NoRecreateCheck" \/ cached = "missing" \/ Owner(cached) = writer
+    ELSE
+        /\ (Mode = "NoOwner" \/ CheckedOwner = writer)
+        /\ (Mode = "ChangeOwner" \/ delta \in {"unchanged", disk})
 
 OwnerProtected ==
-    CanWrite => /\ Owner(disk) = writer
-                /\ delta \in {"unchanged", disk}
+    (disk # "missing" /\ CanWrite) =>
+        /\ Owner(disk) = writer
+        /\ delta \in {"unchanged", disk}
+
+CachedOwnerProtected ==
+    (disk = "missing" /\ cached # "missing" /\ CanWrite) => Owner(cached) = writer
 ====

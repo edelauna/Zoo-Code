@@ -248,6 +248,9 @@ export class TaskHistoryStore {
 				const diskItem = await this.readTaskFile(item.id)
 				if (diskItem) {
 					this.cache.set(item.id, diskItem)
+				} else if (error instanceof OwnershipRejectedError) {
+					this.cache.delete(item.id)
+					this.taskFileMtimes.delete(item.id)
 				}
 				throw error
 			}
@@ -902,6 +905,12 @@ export class TaskHistoryStore {
 			let written: HistoryItem = item
 			await safeWriteJson(filePath, item, {
 				merge: (existing) => {
+					if (existing === null && creationEngine === undefined) {
+						const cachedEngine = item.engine === undefined ? "legacy" : item.engine
+						if (cachedEngine !== this.writer) {
+							throw new OwnershipRejectedError(item.id, cachedEngine, this.writer)
+						}
+					}
 					// A peer may create the record after this store observes a cache miss.
 					const incoming =
 						existing === null && creationEngine !== undefined && item.engine === undefined
