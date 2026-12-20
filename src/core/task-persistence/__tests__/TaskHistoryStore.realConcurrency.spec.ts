@@ -6,6 +6,7 @@ import type { HistoryItem, TaskEngine } from "@roo-code/types"
 import type { MockInstance } from "vitest"
 
 import { TaskHistoryStore } from "../TaskHistoryStore"
+import { OwnershipRejectedError } from "../taskStoreConcurrency"
 
 // Wrap the real fs/promises so a test can pause inside the per-file lock
 // while every call still runs against the real filesystem.
@@ -105,8 +106,8 @@ describe("TaskHistoryStore real cross-host locking", () => {
 		const store = new TaskHistoryStore(storagePath, { writer })
 		try {
 			await store.initialize()
-			const record = { ...item("new-owner"), engine: undefined }
-			await store.upsert(record)
+			const record = item("new-owner")
+			await store.upsert({ ...record, engine: undefined })
 			expect(store.get(record.id)?.engine).toBe(writer)
 			await store.upsert({ ...record, task: "Changed" })
 			expect(store.get(record.id)).toMatchObject({ engine: writer, task: "Changed" })
@@ -116,12 +117,14 @@ describe("TaskHistoryStore real cross-host locking", () => {
 		}
 	})
 
-	it("keeps an explicit engine on creation until writer validation is added", async () => {
+	it("rejects a foreign marker on creation", async () => {
 		const storagePath = await fs.mkdtemp(path.join(os.tmpdir(), "task-history-explicit-owner-"))
 		const store = new TaskHistoryStore(storagePath, { writer: "legacy" })
 		try {
-			await store.upsert({ ...item("explicit-owner"), engine: "kernel" })
-			expect(store.get("explicit-owner")?.engine).toBe("kernel")
+			await expect(store.upsert({ ...item("explicit-owner"), engine: "kernel" })).rejects.toBeInstanceOf(
+				OwnershipRejectedError,
+			)
+			expect(store.get("explicit-owner")).toBeUndefined()
 		} finally {
 			store.dispose()
 			await fs.rm(storagePath, { recursive: true, force: true })
@@ -130,7 +133,7 @@ describe("TaskHistoryStore real cross-host locking", () => {
 
 	it("keeps an existing legacy record unmarked on a cold-cache update", async () => {
 		const storagePath = await fs.mkdtemp(path.join(os.tmpdir(), "task-history-unmarked-"))
-		const store = new TaskHistoryStore(storagePath, { writer: "kernel" })
+		const store = new TaskHistoryStore(storagePath, { writer: "legacy" })
 		try {
 			await store.initialize()
 			const record = item("unmarked-owner")
@@ -138,7 +141,8 @@ describe("TaskHistoryStore real cross-host locking", () => {
 			await fs.mkdir(directory, { recursive: true })
 			const file = path.join(directory, "history_item.json")
 			await fs.writeFile(file, JSON.stringify(record))
-			await store.upsert({ ...record, engine: "kernel", task: "Changed" })
+			await expect(store.upsert({ ...record, engine: "kernel" })).rejects.toBeInstanceOf(OwnershipRejectedError)
+			await store.upsert({ ...record, task: "Changed" })
 			expect(store.get(record.id)?.engine).toBeUndefined()
 			expect(JSON.parse(await fs.readFile(file, "utf8"))).toEqual({ ...record, task: "Changed" })
 		} finally {
@@ -147,7 +151,7 @@ describe("TaskHistoryStore real cross-host locking", () => {
 		}
 	})
 
-	it("preserves a peer's owner when updates include a different or undefined marker", async () => {
+	it("rejects a stale foreign upsert and refreshes its cache", async () => {
 		const storagePath = await fs.mkdtemp(path.join(os.tmpdir(), "task-history-existing-owner-"))
 		const legacy = new TaskHistoryStore(storagePath, { writer: "legacy" })
 		const kernel = new TaskHistoryStore(storagePath, { writer: "kernel" })
@@ -155,10 +159,12 @@ describe("TaskHistoryStore real cross-host locking", () => {
 			await Promise.all([legacy.initialize(), kernel.initialize()])
 			const record = item("owned")
 			await kernel.upsert(record)
-			await legacy.upsert({ ...record, engine: "legacy" })
+			await expect(legacy.upsert({ ...record, engine: "legacy" })).rejects.toBeInstanceOf(OwnershipRejectedError)
 			expect(legacy.get(record.id)?.engine).toBe("kernel")
-			await legacy.upsert({ ...record, engine: undefined, task: "Updated" })
-			expect(legacy.get(record.id)).toMatchObject({ engine: "kernel", task: "Updated" })
+			await expect(legacy.upsert({ ...record, engine: undefined, task: "Updated" })).rejects.toBeInstanceOf(
+				OwnershipRejectedError,
+			)
+			expect(legacy.get(record.id)).toMatchObject({ engine: "kernel", task: record.task })
 		} finally {
 			legacy.dispose()
 			kernel.dispose()
@@ -188,6 +194,114 @@ describe("TaskHistoryStore real cross-host locking", () => {
 		}
 	})
 
+	it.each([
+		{ operation: "upsert", write: (store: TaskHistoryStore, task: HistoryItem) => store.upsert(task) },
+		{
+			operation: "atomicReadAndUpdate",
+			write: (store: TaskHistoryStore, task: HistoryItem) => store.atomicReadAndUpdate(task.id, () => task),
+		},
+		{
+			operation: "upsertCore with transition bypass",
+			write: (store: TaskHistoryStore, task: HistoryItem) =>
+				store["upsertCore"](task, { skipTransitionCheck: true }),
+		},
+	])("checks the persisted engine during $operation", async ({ write }) => {
+		const storagePath = await fs.mkdtemp(path.join(os.tmpdir(), "task-history-guard-"))
+		const store = new TaskHistoryStore(storagePath, { writer: "legacy" })
+		try {
+			await store.initialize()
+			const task = item("ownership-guard")
+			await store.upsert(task)
+			await write(store, { ...task, task: "Allowed" })
+			const pathOnDisk = path.join(storagePath, "tasks", task.id, "history_item.json")
+			expect(JSON.parse(await fs.readFile(pathOnDisk, "utf8"))).toMatchObject({ task: "Allowed" })
+			const foreign = { ...task, engine: "kernel", task: "Owned by peer" }
+			const persisted = JSON.stringify(foreign)
+			await fs.writeFile(pathOnDisk, persisted)
+
+			await expect(write(store, { ...task, task: "Rejected" })).rejects.toBeInstanceOf(OwnershipRejectedError)
+			expect(await fs.readFile(pathOnDisk, "utf8")).toBe(persisted)
+			expect(store.get(task.id)).toEqual(foreign)
+		} finally {
+			store.dispose()
+			await fs.rm(storagePath, { recursive: true, force: true })
+		}
+	})
+
+	it("lets the legacy writer recreate an unmarked cached record without stamping it", async () => {
+		const storagePath = await fs.mkdtemp(path.join(os.tmpdir(), "task-history-own-recreate-"))
+		const store = new TaskHistoryStore(storagePath, { writer: "legacy" })
+		try {
+			const record = item("legacy-recreate")
+			const directory = path.join(storagePath, "tasks", record.id)
+			await fs.mkdir(directory, { recursive: true })
+			const file = path.join(directory, "history_item.json")
+			await fs.writeFile(file, JSON.stringify(record))
+			await store.initialize()
+			await fs.unlink(file)
+			await store.upsert({ ...record, task: "Updated" })
+			expect(JSON.parse(await fs.readFile(file, "utf8"))).toEqual({ ...record, task: "Updated" })
+		} finally {
+			store.dispose()
+			await fs.rm(storagePath, { recursive: true, force: true })
+		}
+	})
+
+	it("rejects recreation of a cached legacy record by a kernel writer", async () => {
+		const storagePath = await fs.mkdtemp(path.join(os.tmpdir(), "task-history-foreign-recreate-"))
+		const store = new TaskHistoryStore(storagePath, { writer: "kernel" })
+		try {
+			const record = item("legacy-recreate")
+			const directory = path.join(storagePath, "tasks", record.id)
+			await fs.mkdir(directory, { recursive: true })
+			const file = path.join(directory, "history_item.json")
+			await fs.writeFile(file, JSON.stringify(record))
+			await store.initialize()
+			expect(store.get(record.id)?.id).toBe(record.id)
+			await fs.unlink(file)
+			await expect(store.upsert(record)).rejects.toBeInstanceOf(OwnershipRejectedError)
+			await expect(store.upsert(record)).rejects.toBeInstanceOf(OwnershipRejectedError)
+			await expect(fs.readFile(file)).rejects.toMatchObject({ code: "ENOENT" })
+			expect(store.get(record.id)).toEqual(record)
+		} finally {
+			store.dispose()
+			await fs.rm(storagePath, { recursive: true, force: true })
+		}
+	})
+
+	it("preserves invalid disk ownership data and rejects the write", async () => {
+		const storagePath = await fs.mkdtemp(path.join(os.tmpdir(), "task-history-invalid-owner-"))
+		const store = new TaskHistoryStore(storagePath, { writer: "legacy" })
+		try {
+			const record = item("invalid-owner")
+			await store.upsert(record)
+			const file = path.join(storagePath, "tasks", record.id, "history_item.json")
+			for (const disk of [{ ...record, engine: null }, { engine: "kernel" }]) {
+				const persisted = JSON.stringify(disk)
+				await fs.writeFile(file, persisted)
+				await expect(store.upsert(record)).rejects.toBeInstanceOf(OwnershipRejectedError)
+				expect(await fs.readFile(file, "utf8")).toBe(persisted)
+			}
+		} finally {
+			store.dispose()
+			await fs.rm(storagePath, { recursive: true, force: true })
+		}
+	})
+
+	it("rejects an explicit owner removal by the current writer", async () => {
+		const storagePath = await fs.mkdtemp(path.join(os.tmpdir(), "task-history-remove-owner-"))
+		const store = new TaskHistoryStore(storagePath, { writer: "legacy" })
+		try {
+			const record = item("keep-owner")
+			await store.upsert(record)
+			await expect(store.upsert({ ...record, engine: undefined })).rejects.toBeInstanceOf(OwnershipRejectedError)
+			expect(store.get(record.id)?.engine).toBe("legacy")
+		} finally {
+			store.dispose()
+			await fs.rm(storagePath, { recursive: true, force: true })
+		}
+	})
+
 	it("keeps the winning owner when two cold caches create the same record", async () => {
 		const storagePath = await fs.mkdtemp(path.join(os.tmpdir(), "task-history-writer-race-"))
 		const legacy = new TaskHistoryStore(storagePath, { writer: "legacy" })
@@ -196,7 +310,10 @@ describe("TaskHistoryStore real cross-host locking", () => {
 		try {
 			await Promise.all([legacy.initialize(), kernel.initialize()])
 			const record = item("shared-owner")
-			await Promise.all([legacy.upsert(record), kernel.upsert(record)])
+			const results = await Promise.allSettled([legacy.upsert(record), kernel.upsert(record)])
+			expect(results.filter(({ status }) => status === "fulfilled")).toHaveLength(1)
+			const rejection = results.find(({ status }) => status === "rejected")
+			expect(rejection).toMatchObject({ status: "rejected", reason: expect.any(OwnershipRejectedError) })
 			const disk: unknown = JSON.parse(
 				await fs.readFile(path.join(storagePath, "tasks", record.id, "history_item.json"), "utf8"),
 			)

@@ -13,7 +13,12 @@ import { deleteJsonFile, recoverMissingJsonFile } from "../../utils/jsonFileReco
 import { getErrorCode, readFileWithMissingRetry } from "./readFileWithMissingRetry"
 import { getStorageBasePath } from "../../utils/storage"
 import { assertValidTransition, settleRejectedCreateSubtaskAction, type HistoryItemStatus } from "./taskLifecycle"
-import { computeHistoryDelta, DeltaRejectedError, mergeHistoryDelta } from "./taskStoreConcurrency"
+import {
+	computeHistoryDelta,
+	DeltaRejectedError,
+	mergeHistoryDelta,
+	OwnershipRejectedError,
+} from "./taskStoreConcurrency"
 
 export { assertValidTransition, type HistoryItemStatus } from "./taskLifecycle"
 export { DeltaRejectedError } from "./taskStoreConcurrency"
@@ -239,9 +244,9 @@ export class TaskHistoryStore {
 		try {
 			written = await this.writeTaskFile(merged, delta, existing ? undefined : this.writer)
 		} catch (error) {
-			if (error instanceof DeltaRejectedError) {
+			if (error instanceof DeltaRejectedError || error instanceof OwnershipRejectedError) {
 				const diskItem = await this.readTaskFile(item.id)
-				if (diskItem) {
+				if (diskItem?.id === item.id) {
 					this.cache.set(item.id, diskItem)
 				}
 				throw error
@@ -897,15 +902,18 @@ export class TaskHistoryStore {
 			let written: HistoryItem = item
 			await safeWriteJson(filePath, item, {
 				merge: (existing) => {
+					if (existing === null && creationEngine === undefined) {
+						const cachedEngine = item.engine === undefined ? "legacy" : item.engine
+						if (cachedEngine !== this.writer) {
+							throw new OwnershipRejectedError(item.id, cachedEngine, this.writer)
+						}
+					}
 					// A peer may create the record after this store observes a cache miss.
 					const incoming =
 						existing === null && creationEngine !== undefined && item.engine === undefined
 							? { ...item, engine: creationEngine }
 							: item
-					const update = { ...delta }
-					// An upsert never changes the owner of an existing record.
-					if (existing !== null) delete update.engine
-					written = mergeHistoryDelta(existing, incoming, update)
+					written = mergeHistoryDelta(existing, incoming, delta, this.writer)
 					return written
 				},
 			})

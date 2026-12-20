@@ -468,7 +468,7 @@ describe("Task persistence", () => {
 			const peerNames = peer ? ["mcp--slack--send"] : []
 			const current = { ...disk, attachedMcpToolNames: ["mcp--github--issues", ...peerNames] }
 			const incoming = { ...disk, ...requireLastMetadata() }
-			const saved = mergeHistoryDelta(current, incoming, computeHistoryDelta(disk, incoming))
+			const saved = mergeHistoryDelta(current, incoming, computeHistoryDelta(disk, incoming), "legacy")
 			expect(saved.mcpToolSelectionMessageIndex).toBe(0)
 			expect(saved.attachedMcpToolNames).toEqual(["mcp--github--issues", ...peerNames, "mcp--github--search"])
 		})
@@ -499,7 +499,7 @@ describe("Task persistence", () => {
 			)
 			await task.initializeAttachedMcpTools([...scope, { ...scope[0], toolName: "search" }], limits(1))
 			const incoming = { ...disk, ...requireLastMetadata() }
-			const saved = mergeHistoryDelta(disk, incoming, computeHistoryDelta(disk, incoming))
+			const saved = mergeHistoryDelta(disk, incoming, computeHistoryDelta(disk, incoming), "legacy")
 			expect(saved.mcpToolSelectionMessageIndex).toBe(2)
 		})
 
