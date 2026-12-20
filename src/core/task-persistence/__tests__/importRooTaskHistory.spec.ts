@@ -141,6 +141,9 @@ describe("importRooTaskHistory", () => {
 		expect(result.importedTaskCount).toBe(2)
 		expect(result.importedFileCount).toBe(4)
 		expect(
+			await fs.readFile(path.join(zooCustomStorageRoot, "tasks", "task-default", "history_item.json"), "utf8"),
+		).toBe(makeHistoryItem("task-default"))
+		expect(
 			await fs.readFile(path.join(zooCustomStorageRoot, "tasks", "task-default", "ui_messages.json"), "utf8"),
 		).toBe("default")
 		expect(

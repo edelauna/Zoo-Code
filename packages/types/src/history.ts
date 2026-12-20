@@ -36,7 +36,20 @@ export const attachedMcpToolNamesSchema = z.preprocess((value) => {
 	return value.length > 0 && names.length === 0 ? undefined : names
 }, z.array(z.string()).optional())
 
+export const taskEngineSchema = z.enum(["legacy", "kernel"])
+export const taskOriginSchema = z.enum(["ide", "acp"])
+export const taskKindSchema = z.enum(["vscode-top-level"])
+
+export type TaskEngine = z.infer<typeof taskEngineSchema>
+export type TaskOrigin = z.infer<typeof taskOriginSchema>
+export type TaskKind = z.infer<typeof taskKindSchema>
+
 export const historyItemSchema = z.object({
+	// Older records omit these markers. Readers must default an absent engine to legacy and an absent origin to IDE.
+	// An absent kind means the task kind has not been recorded.
+	engine: taskEngineSchema.optional(),
+	origin: taskOriginSchema.optional(),
+	kind: taskKindSchema.optional(),
 	id: z.string(),
 	rootTaskId: z.string().optional(),
 	parentTaskId: z.string().optional(),

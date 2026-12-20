@@ -56,6 +56,29 @@ describe("historyItemSchema", () => {
 		totalCost: 0,
 	}
 
+	it("preserves records without ownership fields", () => {
+		expect(historyItemSchema.parse(baseItem)).toStrictEqual(baseItem)
+	})
+
+	it.each([
+		{ engine: "legacy", origin: "ide", kind: "vscode-top-level" },
+		{ engine: "kernel", origin: "acp", kind: "vscode-top-level" },
+	])("preserves the $engine engine and $origin origin", (fields) => {
+		const record = { ...baseItem, ...fields }
+		expect(historyItemSchema.parse(record)).toStrictEqual(record)
+	})
+
+	it.each(["browser", "", null, 0])("rejects an unsupported engine value %s", (engine) => {
+		expect(historyItemSchema.safeParse({ ...baseItem, engine }).success).toBe(false)
+	})
+
+	it.each([{ origin: "browser" }, { kind: "unknown-kind" }])(
+		"rejects an unsupported ownership field %j",
+		(fields) => {
+			expect(historyItemSchema.safeParse({ ...baseItem, ...fields }).success).toBe(false)
+		},
+	)
+
 	it("keeps a user-assigned title", () => {
 		expect(historyItemSchema.parse({ ...baseItem, title: "Renamed" }).title).toBe("Renamed")
 	})
