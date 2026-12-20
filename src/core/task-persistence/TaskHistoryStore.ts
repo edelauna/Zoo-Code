@@ -66,6 +66,7 @@ interface DelegationRepairIntent {
 type AutoTitleDiskRead = { kind: "found"; item: HistoryItem } | { kind: "missing" } | { kind: "unreadable" }
 
 export interface TaskHistoryStoreOptions {
+	/** Engine that owns task records created by this store. */
 	writer: TaskEngine
 	/**
 	 * Optional callback invoked inside the write lock after each mutation
@@ -231,7 +232,7 @@ export class TaskHistoryStore {
 		}
 
 		// Merge: preserve existing metadata unless explicitly overwritten
-		const merged = existing ? { ...existing, ...item } : item
+		const merged = existing ? { ...existing, ...item, engine: existing.engine } : item
 
 		const delta = existing ? this.buildDelta(item.id, existing, item) : { ...item }
 		let written: HistoryItem
@@ -881,8 +882,9 @@ export class TaskHistoryStore {
 	 * Write a HistoryItem to its per-task `history_item.json` file.
 	 *
 	 * When `delta` is provided, the merge callback applies only the
-	 * delta to the current disk state, so fields written by another
-	 * process are preserved. Without a delta the full item is written
+	 * delta to the current disk state, while keeping an existing engine.
+	 * The creation engine supplies a missing marker only when the file
+	 * is missing under the lock. Without a delta the full item is written
 	 * as-is (used by administrative repair paths that are authoritative).
 	 */
 	private async writeTaskFile(

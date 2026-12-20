@@ -178,6 +178,12 @@ describe("subtask return production contract (#2677)", () => {
 		await fs.rm(storage, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 })
 	})
 
+	it("writes the legacy engine through the provider's store", async () => {
+		const file = path.join(storage, "tasks", "parent", GlobalFileNames.historyItem)
+		const persisted: unknown = JSON.parse(await fs.readFile(file, "utf8"))
+		expect(persisted).toMatchObject({ engine: "legacy" })
+	})
+
 	it("does not publish an isolated completed status while the parent still awaits this child", async () => {
 		const completed = vi.fn()
 		provider.on(RooCodeEventName.TaskCompleted, completed)

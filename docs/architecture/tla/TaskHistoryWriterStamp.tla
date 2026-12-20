@@ -3,11 +3,12 @@
    Sink: the locked merge in safeWriteJson sets the first owner.
    Failure: a stale peer stamps its writer on an existing record.
    Invariant: the first creation owns the record. Old rows stay unmarked.
-   Expected: NoStamp loses the owner. CacheOnly can change it.
+   Expected: NoStamp loses the owner. Restamp can change it.
    Cost: two writers and one record.
-   Findings: NoStamp loses ownership. CacheOnly permits a new stamp.
+   Findings: NoStamp loses ownership. Restamp permits a new stamp. Strict preserves the owner.
    Fork PR #75 review: ExplicitDelta can replace the existing owner.
-   Review ratchet: covered 0, added 1, gap 0. *)
+   Cache recovery and provider wiring are checked by integration tests.
+   Review ratchet: covered 0, added 1, gap 2. *)
 CONSTANT Mode
 VARIABLES owner, first, oldRow
 
@@ -24,7 +25,7 @@ Write(writer, marker) ==
                      IF marker = "omitted" THEN writer ELSE marker
                  ELSE first
     /\ owner' =
-        IF Mode = "CacheOnly" THEN writer
+        IF Mode = "Restamp" THEN writer
         ELSE IF owner = "missing" THEN
             IF marker # "omitted" THEN marker
             ELSE IF Mode = "NoStamp" THEN "unmarked" ELSE writer
