@@ -30,7 +30,7 @@ function makeStoreStub(
 			updater(parentHistoryItem)
 			return []
 		}),
-		get: vi.fn().mockReturnValue(undefined),
+		get: vi.fn().mockReturnValue(parentHistoryItem),
 		...overrides,
 	}
 }
@@ -232,6 +232,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 
 		// Child task created with startTask: false and initialStatus: "active"
 		expect(createTask).toHaveBeenCalledWith("Do something", undefined, parentTask, {
+			parentHistoryIdentity: { origin: "ide", kind: undefined },
 			handoffExecutionContext: {
 				apiConfigName: "task-local-profile",
 				apiConfiguration: {
@@ -481,7 +482,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 		const postMessageToWebview = vi.fn().mockResolvedValue(undefined)
 		const parentTask = makeParentTask()
 		const taskHistoryStore = makeStoreStub({
-			get: vi.fn().mockReturnValue(undefined),
+			get: vi.fn().mockReturnValueOnce(parentHistoryItem).mockReturnValue(undefined),
 		})
 
 		const provider = {
