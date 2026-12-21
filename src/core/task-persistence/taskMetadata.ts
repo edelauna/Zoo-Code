@@ -15,6 +15,8 @@ export type TaskMetadataOptions = {
 	taskId: string
 	rootTaskId?: string
 	parentTaskId?: string
+	origin?: HistoryItem["origin"]
+	kind?: HistoryItem["kind"]
 	taskNumber: number
 	messages: ClineMessage[]
 	globalStoragePath: string
@@ -34,6 +36,8 @@ export async function taskMetadata({
 	taskId: id,
 	rootTaskId,
 	parentTaskId,
+	origin,
+	kind,
 	taskNumber,
 	messages,
 	globalStoragePath,
@@ -114,6 +118,8 @@ export async function taskMetadata({
 		id,
 		rootTaskId,
 		parentTaskId,
+		...(origin !== undefined && { origin }),
+		...(kind !== undefined && { kind }),
 		number: taskNumber,
 		ts: timestamp,
 		task: hasMessages

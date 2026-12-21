@@ -7,6 +7,10 @@ export function recordEngine(item: { engine?: unknown }): unknown {
 	return Object.hasOwn(item, "engine") ? item.engine : "legacy"
 }
 
+export function recordOrigin(item: Pick<HistoryItem, "origin">): NonNullable<HistoryItem["origin"]> {
+	return item.origin ?? "ide"
+}
+
 export class OwnershipRejectedError extends Error {
 	constructor(
 		public readonly taskId: string,
@@ -62,6 +66,11 @@ export function mergeHistoryDelta(
 	const diskEngine = recordEngine(disk)
 	if (diskEngine !== writer || (Object.hasOwn(delta, "engine") && delta.engine !== disk.engine)) {
 		throw new OwnershipRejectedError(disk.id, diskEngine, writer)
+	}
+	for (const field of ["origin", "kind"] as const) {
+		if (Object.hasOwn(delta, field) && delta[field] !== disk[field]) {
+			throw new Error(`Cannot change task ${disk.id} ${field} after creation`)
+		}
 	}
 	const normalizedDelta = { ...delta }
 	if ("status" in delta) {

@@ -178,6 +178,51 @@ describe("subtask return production contract (#2677)", () => {
 		await fs.rm(storage, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 })
 	})
 
+	it("inherits the persisted parent origin and kind when it creates a child", async () => {
+		const parentRecord = provider.taskHistoryStore.get(child.taskId)!
+		const file = path.join(storage, "tasks", child.taskId, GlobalFileNames.historyItem)
+		await fs.writeFile(file, JSON.stringify({ ...parentRecord, origin: "acp", kind: "vscode-top-level" }))
+		vi.spyOn(Task.prototype, "run").mockResolvedValue(undefined)
+
+		const delegated = await provider.delegateParentAndOpenChild({
+			parentTaskId: child.taskId,
+			message: "Delegated",
+			initialTodos: [],
+			mode: "code",
+		})
+		await expect(delegated["saveClineMessages"]()).resolves.toBe(true)
+
+		const childFile = path.join(storage, "tasks", delegated.taskId, GlobalFileNames.historyItem)
+		expect(JSON.parse(await fs.readFile(childFile, "utf8"))).toMatchObject({
+			parentTaskId: child.taskId,
+			engine: "legacy",
+			origin: "acp",
+			kind: "vscode-top-level",
+		})
+	})
+
+	it("rejects delegation from a foreign parent before creating a child", async () => {
+		const parentRecord = provider.taskHistoryStore.get(child.taskId)!
+		const file = path.join(storage, "tasks", child.taskId, GlobalFileNames.historyItem)
+		const foreignRecord = JSON.stringify({ ...parentRecord, engine: "kernel", origin: "acp" })
+		await fs.writeFile(file, foreignRecord)
+		const createTask = vi.spyOn(provider, "createTask")
+		const taskDirs = (await fs.readdir(path.join(storage, "tasks"))).sort()
+
+		await expect(
+			provider.delegateParentAndOpenChild({
+				parentTaskId: child.taskId,
+				message: "Do not create",
+				initialTodos: [],
+				mode: "code",
+			}),
+		).rejects.toThrow("rejected a write")
+
+		expect(createTask).not.toHaveBeenCalled()
+		expect((await fs.readdir(path.join(storage, "tasks"))).sort()).toEqual(taskDirs)
+		expect(await fs.readFile(file, "utf8")).toBe(foreignRecord)
+	})
+
 	it("writes the legacy engine through the provider's store", async () => {
 		const file = path.join(storage, "tasks", "parent", GlobalFileNames.historyItem)
 		const persisted: unknown = JSON.parse(await fs.readFile(file, "utf8"))
