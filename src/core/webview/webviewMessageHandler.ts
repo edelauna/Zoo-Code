@@ -1319,7 +1319,9 @@ export const webviewMessageHandler = async (
 			await provider.condenseTaskContext(message.text!)
 			break
 		case "deleteTaskWithId":
-			await provider.deleteTaskWithId(message.text!)
+			if (!(await provider.deleteTaskWithId(message.text!))) {
+				void vscode.window.showWarningMessage("Some task files could not be deleted.")
+			}
 			break
 		case "abandonSubtaskWithId":
 			provider
@@ -1346,8 +1348,8 @@ export const webviewMessageHandler = async (
 
 					const batchPromises = batch.map(async (id) => {
 						try {
-							await provider.deleteTaskWithId(id)
-							return { id, success: true }
+							const success = await provider.deleteTaskWithId(id)
+							return { id, success }
 						} catch (error) {
 							// Keep error logging for debugging purposes
 							console.log(
@@ -1368,6 +1370,7 @@ export const webviewMessageHandler = async (
 				// Log final results
 				const successCount = results.filter((r) => r.success).length
 				const failCount = results.length - successCount
+				if (failCount > 0) void vscode.window.showWarningMessage("Some task files could not be deleted.")
 				console.log(
 					`Batch deletion completed: ${successCount}/${ids.length} tasks successful, ${failCount} tasks failed`,
 				)

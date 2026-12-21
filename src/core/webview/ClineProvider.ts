@@ -2866,7 +2866,7 @@ export class ClineProvider
 
 	// this function deletes a task from task history, and deletes its checkpoints and delete the task folder
 	// If the task has subtasks (childIds), they will also be deleted recursively
-	async deleteTaskWithId(id: string, cascadeSubtasks: boolean = true) {
+	async deleteTaskWithId(id: string, cascadeSubtasks: boolean = true): Promise<boolean> {
 		try {
 			await this.getTaskWithId(id)
 
@@ -2914,7 +2914,10 @@ export class ClineProvider
 				if (newCurrent === current) {
 					if (owned.every(Boolean)) await this.removeClineFromStack()
 				} else if (this.taskRegistry.getById(current.taskId) === current || isInDeleteScope(newCurrent)) {
-					throw new Error(`Current task changed while checking ownership for ${id}. Retry deletion.`)
+					this.log(
+						`[deleteTaskWithId] Current task changed while checking ownership for ${id}. Retry deletion.`,
+					)
+					return false
 				}
 			}
 
@@ -2954,21 +2957,23 @@ export class ClineProvider
 			}
 
 			await this.postStateToWebview()
+			return rejected.size === 0
 		} catch (error) {
 			// If task is not found, just remove it from state
 			if (error instanceof Error && error.message === "Task not found") {
-				await this.deleteTaskFromState(id)
-				return
+				return this.deleteTaskFromState(id)
 			}
 			throw error
 		}
 	}
 
-	async deleteTaskFromState(id: string) {
-		if (await this.taskHistoryStore.delete(id)) this.taskTitleService.cancel(id, "deleted")
+	async deleteTaskFromState(id: string): Promise<boolean> {
+		const deleted = await this.taskHistoryStore.delete(id)
+		if (deleted) this.taskTitleService.cancel(id, "deleted")
 		this.recentTasksCache = undefined
 
 		await this.postStateToWebview()
+		return deleted
 	}
 
 	async refreshWorkspace() {

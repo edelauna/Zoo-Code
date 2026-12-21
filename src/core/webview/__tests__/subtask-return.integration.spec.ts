@@ -231,7 +231,7 @@ describe("subtask return production contract (#2677)", () => {
 			await fs.writeFile(childFile, persisted)
 
 			const removeHistory = vi.spyOn(provider.taskHistoryStore, "deleteMany")
-			await provider.deleteTaskWithId("parent")
+			await expect(provider.deleteTaskWithId("parent")).resolves.toBe(entry === "owned branch")
 
 			if (entry === "owned branch") {
 				expect(abort).toHaveBeenCalledOnce()
@@ -268,11 +268,11 @@ describe("subtask return production contract (#2677)", () => {
 			const removeHistory = vi.spyOn(provider.taskHistoryStore, "deleteMany")
 
 			if (change === "closed") {
-				await expect(provider.deleteTaskWithId("parent")).resolves.toBeUndefined()
+				await expect(provider.deleteTaskWithId("parent")).resolves.toBe(true)
 				expect(removeHistory).toHaveBeenCalledOnce()
 				await expect(fs.access(path.join(storage, "tasks", "child"))).rejects.toMatchObject({ code: "ENOENT" })
 			} else {
-				await expect(provider.deleteTaskWithId("parent")).rejects.toThrow("Retry deletion")
+				await expect(provider.deleteTaskWithId("parent")).resolves.toBe(false)
 				expect(removeHistory).not.toHaveBeenCalled()
 			}
 		},
