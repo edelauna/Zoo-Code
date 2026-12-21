@@ -225,6 +225,18 @@ describe("TaskHistoryStore reconcileDelegationState", () => {
 		expect(await fs.readFile(childFile, "utf8")).toBe("{")
 	})
 
+	it("keeps the legacy parent delegated when its completed child is foreign", async () => {
+		const child = makeItem({ id: "foreign-completed", status: "completed", engine: "kernel" })
+		const parent = makeItem({ id: "parent", status: "delegated", awaitingChildId: child.id })
+		await seedItems([parent, child])
+
+		await store.initialize()
+
+		expect(store.get(parent.id)).toEqual(parent)
+		const parentFile = path.join(tmpDir, "tasks", parent.id, GlobalFileNames.historyItem)
+		expect(JSON.parse(await fs.readFile(parentFile, "utf8"))).toEqual(parent)
+	})
+
 	it("repairs interrupted handoff: delegated parent with completed child → active", async () => {
 		const child = makeItem({
 			id: "child-2",
@@ -373,13 +385,42 @@ describe("TaskHistoryStore reconcileDelegationState", () => {
 		).toBe(replay)
 	})
 
-	it.each(["legacy", "kernel"] as const)("repairs a pair owned by the %s writer", async (writer) => {
+	it("quarantines a stale parent intent before interrupting the old child", async () => {
+		const child = makeItem({ id: "child", status: "active", parentTaskId: "parent" })
+		const expectedParent = makeItem({ id: "parent", status: "delegated", awaitingChildId: child.id })
+		const newChild = makeItem({ id: "new-child", status: "interrupted", parentTaskId: expectedParent.id })
+		const parent = { ...expectedParent, awaitingChildId: newChild.id }
+		await seedItems([parent, child, newChild])
+		const tasksDir = path.join(tmpDir, "tasks")
+		await fs.writeFile(
+			path.join(tasksDir, GlobalFileNames.delegationRepairIntent),
+			JSON.stringify(makeRepairIntent(expectedParent, child)),
+		)
+
+		await store.initialize()
+
+		expect(store.get(child.id)).toEqual(child)
+		expect(store.get(parent.id)).toEqual(parent)
+		const files = await fs.readdir(tasksDir)
+		expect(files.some((file) => file.startsWith(`${GlobalFileNames.delegationRepairIntent}.quarantine-`))).toBe(
+			true,
+		)
+	})
+
+	it.each([
+		{ writer: "legacy", replay: false },
+		{ writer: "kernel", replay: false },
+		{ writer: "kernel", replay: true },
+	] as const)("repairs a pair owned by the $writer writer, replay=$replay", async ({ writer, replay }) => {
 		const owningStore = registerStore(new TaskHistoryStore(tmpDir, { writer }))
 		const child = makeItem({ id: "child", status: "active", parentTaskId: "parent", engine: writer })
 		const parent = makeItem({ id: "parent", status: "delegated", awaitingChildId: child.id, engine: writer })
 		await seedItems([parent, child])
+		const intent = path.join(tmpDir, "tasks", GlobalFileNames.delegationRepairIntent)
+		if (replay) await fs.writeFile(intent, JSON.stringify(makeRepairIntent(parent, child)))
 
 		await owningStore.initialize()
+		await expect(fs.access(intent)).rejects.toMatchObject({ code: "ENOENT" })
 
 		expect(owningStore.get(child.id)).toEqual({ ...child, status: "interrupted" })
 		expect(owningStore.get(parent.id)).toMatchObject({ id: parent.id, status: "active", engine: writer })
