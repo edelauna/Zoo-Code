@@ -417,8 +417,20 @@ describe("TaskHistoryStore reconcileDelegationState", () => {
 		{ writer: "kernel", replay: true },
 	] as const)("repairs a pair owned by the $writer writer, replay=$replay", async ({ writer, replay }) => {
 		const owningStore = registerStore(new TaskHistoryStore(tmpDir, { writer }))
-		const child = makeItem({ id: "child", status: "active", parentTaskId: "parent", engine: writer })
-		const parent = makeItem({ id: "parent", status: "delegated", awaitingChildId: child.id, engine: writer })
+		// Only replay can finish a pair whose child already committed its repair.
+		const child = makeItem({
+			id: "child",
+			status: replay ? "interrupted" : "active",
+			parentTaskId: "parent",
+			engine: writer,
+		})
+		const parent = makeItem({
+			id: "parent",
+			status: "delegated",
+			awaitingChildId: child.id,
+			delegatedToId: child.id,
+			engine: writer,
+		})
 		await seedItems([parent, child])
 		const intent = path.join(tmpDir, "tasks", GlobalFileNames.delegationRepairIntent)
 		if (replay) await fs.writeFile(intent, JSON.stringify(makeRepairIntent(parent, child)))
@@ -432,7 +444,7 @@ describe("TaskHistoryStore reconcileDelegationState", () => {
 		)
 
 		const expectedChild = { ...child, status: "interrupted" }
-		const expectedParent = { ...parent, status: "active", awaitingChildId: undefined }
+		const expectedParent = { ...parent, status: "active", awaitingChildId: undefined, delegatedToId: undefined }
 		expect(owningStore.get(child.id)).toEqual(expectedChild)
 		expect(owningStore.get(parent.id)).toEqual(expectedParent)
 		const childFile = path.join(tasksDir, child.id, GlobalFileNames.historyItem)
