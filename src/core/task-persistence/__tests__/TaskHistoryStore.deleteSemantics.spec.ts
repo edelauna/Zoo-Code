@@ -149,6 +149,22 @@ describe("TaskHistoryStore best-effort deletion semantics", () => {
 		},
 	)
 
+	it("rejects a foreign task in a mixed batch and keeps its record and cache", async () => {
+		const store = createStore()
+		const owned = makeHistoryItem({ id: "owned" })
+		const foreign = makeHistoryItem({ id: "foreign", engine: "kernel" })
+		await store.upsert(owned)
+		await fs.mkdir(path.dirname(historyFilePath(storagePath, foreign.id)), { recursive: true })
+		const foreignFile = historyFilePath(storagePath, foreign.id)
+		const persisted = JSON.stringify(foreign)
+		await fs.writeFile(foreignFile, persisted)
+		await store.initialize()
+		await expect(store.deleteMany([owned.id, foreign.id])).resolves.toEqual([foreign.id])
+		await expect(fs.access(historyFilePath(storagePath, owned.id))).rejects.toMatchObject({ code: "ENOENT" })
+		expect(await fs.readFile(foreignFile, "utf8")).toBe(persisted)
+		expect(store.get(foreign.id)).toEqual(foreign)
+	})
+
 	describe("delete()", () => {
 		it("unlinks under the shared per-file lock, evicts cache and mtime, and writes through once", async () => {
 			const store = createStore()
@@ -156,7 +172,7 @@ describe("TaskHistoryStore best-effort deletion semantics", () => {
 			await store.upsert(makeHistoryItem({ id: "locked-delete" }))
 			onWrite.mockClear()
 
-			await expect(store.delete("locked-delete")).resolves.toBeUndefined()
+			await expect(store.delete("locked-delete")).resolves.toBe(true)
 
 			expect(vi.mocked(withFileLock)).toHaveBeenCalledWith(
 				historyFilePath(storagePath, "locked-delete"),
@@ -176,7 +192,7 @@ describe("TaskHistoryStore best-effort deletion semantics", () => {
 			expect(writtenIds).not.toContain("locked-delete")
 		})
 
-		it("swallows a lock acquisition failure, evicts cache and mtime, and still writes through once", async () => {
+		it("reports a lock failure and preserves the cached record", async () => {
 			const store = createStore()
 			await store.initialize()
 			await store.upsert(makeHistoryItem({ id: "lock-fail" }))
@@ -184,19 +200,17 @@ describe("TaskHistoryStore best-effort deletion semantics", () => {
 
 			vi.mocked(withFileLock).mockRejectedValueOnce(new Error("lock acquisition timed out"))
 
-			await expect(store.delete("lock-fail")).resolves.toBeUndefined()
+			await expect(store.delete("lock-fail")).resolves.toBe(false)
 
-			// The unlink never ran, but the in-memory eviction and the single
-			// write-through still completed.
+			// A failed unlink does not authorize cache or directory cleanup.
 			await expect(fs.access(historyFilePath(storagePath, "lock-fail"))).resolves.toBeUndefined()
-			const { cache, taskFileMtimes } = storeInternals(store)
-			expect(cache.has("lock-fail")).toBe(false)
-			expect(taskFileMtimes.has("lock-fail")).toBe(false)
-			expect(store.get("lock-fail")).toBeUndefined()
-			expect(onWrite).toHaveBeenCalledTimes(1)
+			const { cache } = storeInternals(store)
+			expect(cache.has("lock-fail")).toBe(true)
+			expect(store.get("lock-fail")?.id).toBe("lock-fail")
+			expect(onWrite).not.toHaveBeenCalled()
 		})
 
-		it("swallows a non-ENOENT unlink failure, evicts cache and mtime, and stays deletable afterwards", async () => {
+		it("reports an unlink failure and permits a later retry", async () => {
 			const store = createStore()
 			await store.initialize()
 			await store.upsert(makeHistoryItem({ id: "perm-fail" }))
@@ -206,36 +220,35 @@ describe("TaskHistoryStore best-effort deletion semantics", () => {
 				Object.assign(new Error("EACCES: permission denied, unlink"), { code: "EACCES" }),
 			)
 
-			await expect(store.delete("perm-fail")).resolves.toBeUndefined()
+			await expect(store.delete("perm-fail")).resolves.toBe(false)
 
 			await expect(fs.access(historyFilePath(storagePath, "perm-fail"))).resolves.toBeUndefined()
-			const { cache, taskFileMtimes } = storeInternals(store)
-			expect(cache.has("perm-fail")).toBe(false)
-			expect(taskFileMtimes.has("perm-fail")).toBe(false)
-			expect(onWrite).toHaveBeenCalledTimes(1)
+			const { cache } = storeInternals(store)
+			expect(cache.has("perm-fail")).toBe(true)
+			expect(onWrite).not.toHaveBeenCalled()
 
 			// The per-file lock was released: a retry without the injected
 			// failure deletes the file and writes through again.
-			await expect(store.delete("perm-fail")).resolves.toBeUndefined()
+			await expect(store.delete("perm-fail")).resolves.toBe(true)
 			await expect(fs.access(historyFilePath(storagePath, "perm-fail"))).rejects.toMatchObject({
 				code: "ENOENT",
 			})
-			expect(onWrite).toHaveBeenCalledTimes(2)
+			expect(onWrite).toHaveBeenCalledTimes(1)
 		})
 
-		it("treats a missing file as a completed deletion", async () => {
+		it("does not authorize cleanup when history is missing", async () => {
 			const store = createStore()
 			await store.initialize()
 			onWrite.mockClear()
 
-			await expect(store.delete("never-existed")).resolves.toBeUndefined()
+			await expect(store.delete("never-existed")).resolves.toBe(false)
 			expect(store.get("never-existed")).toBeUndefined()
-			expect(onWrite).toHaveBeenCalledTimes(1)
+			expect(onWrite).not.toHaveBeenCalled()
 		})
 	})
 
 	describe("deleteMany()", () => {
-		it("continues the batch after a failed unlink, evicts every entry, and writes through exactly once", async () => {
+		it("continues after a failed unlink and keeps that task in the cache", async () => {
 			const store = createStore()
 			await store.initialize()
 			await store.upsert(makeHistoryItem({ id: "batch-a", ts: 1000 }))
@@ -250,7 +263,7 @@ describe("TaskHistoryStore best-effort deletion semantics", () => {
 				return actualFs.unlink(p)
 			})
 
-			await expect(store.deleteMany(["batch-a", "batch-b", "batch-c"])).resolves.toBeUndefined()
+			await expect(store.deleteMany(["batch-a", "batch-b", "batch-c"])).resolves.toEqual(["batch-b"])
 
 			// batch-b failed but the batch continued around it.
 			await expect(fs.access(historyFilePath(storagePath, "batch-a"))).rejects.toMatchObject({ code: "ENOENT" })
@@ -259,17 +272,16 @@ describe("TaskHistoryStore best-effort deletion semantics", () => {
 
 			const { cache, taskFileMtimes } = storeInternals(store)
 			expect(cache.has("batch-a")).toBe(false)
-			expect(cache.has("batch-b")).toBe(false)
+			expect(cache.has("batch-b")).toBe(true)
 			expect(cache.has("batch-c")).toBe(false)
 			expect(taskFileMtimes.has("batch-a")).toBe(false)
-			expect(taskFileMtimes.has("batch-b")).toBe(false)
 			expect(taskFileMtimes.has("batch-c")).toBe(false)
-			expect(store.get("batch-b")).toBeUndefined()
+			expect(store.get("batch-b")?.id).toBe("batch-b")
 
 			// One write-through, after the whole batch, seeing the final cache.
 			expect(onWrite).toHaveBeenCalledTimes(1)
 			const writtenIds = (onWrite.mock.calls[0][0] as HistoryItem[]).map((item) => item.id)
-			expect(writtenIds).toEqual([])
+			expect(writtenIds).toEqual(["batch-b"])
 		})
 
 		it("swallows a lock failure for one item and continues the batch with one write-through", async () => {
@@ -281,7 +293,7 @@ describe("TaskHistoryStore best-effort deletion semantics", () => {
 
 			vi.mocked(withFileLock).mockRejectedValueOnce(new Error("lock acquisition timed out"))
 
-			await expect(store.deleteMany(["lock-a", "lock-b"])).resolves.toBeUndefined()
+			await expect(store.deleteMany(["lock-a", "lock-b"])).resolves.toEqual(["lock-a"])
 
 			// The first item's lock failed before its unlink; the second item
 			// still completed.
@@ -289,14 +301,13 @@ describe("TaskHistoryStore best-effort deletion semantics", () => {
 			await expect(fs.access(historyFilePath(storagePath, "lock-b"))).rejects.toMatchObject({ code: "ENOENT" })
 
 			const { cache, taskFileMtimes } = storeInternals(store)
-			expect(cache.has("lock-a")).toBe(false)
+			expect(cache.has("lock-a")).toBe(true)
 			expect(cache.has("lock-b")).toBe(false)
-			expect(taskFileMtimes.has("lock-a")).toBe(false)
 			expect(taskFileMtimes.has("lock-b")).toBe(false)
 
 			expect(onWrite).toHaveBeenCalledTimes(1)
 			const writtenIds = (onWrite.mock.calls[0][0] as HistoryItem[]).map((item) => item.id)
-			expect(writtenIds).toEqual([])
+			expect(writtenIds).toEqual(["lock-a"])
 		})
 	})
 })

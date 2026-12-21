@@ -6835,7 +6835,7 @@ describe("webviewMessageHandler no-floating-promises coverage", () => {
 				exportTaskWithId: vi.fn().mockResolvedValue(undefined),
 				showTaskWithId: vi.fn().mockResolvedValue(undefined),
 				condenseTaskContext: vi.fn().mockResolvedValue(undefined),
-				deleteTaskWithId: vi.fn().mockResolvedValue(undefined),
+				deleteTaskWithId: vi.fn().mockResolvedValue(true),
 				log: vi.fn(),
 				cwd: "/test/workspace",
 			},
@@ -6907,6 +6907,44 @@ describe("webviewMessageHandler no-floating-promises coverage", () => {
 		expect(provider.showTaskWithId).toHaveBeenCalledWith("task-2")
 		expect(provider.condenseTaskContext).toHaveBeenCalledWith("task-2")
 		expect(provider.deleteTaskWithId).toHaveBeenCalledWith("task-2")
+	})
+
+	it.each([
+		{ type: "deleteTaskWithId", text: "retained" },
+		{ type: "deleteMultipleTasksWithIds", ids: ["retained", "deleted"] },
+	] as const)("reports that deletion was refused through $type", async (message) => {
+		const deleteTaskWithId = vi.fn(async (id: string) => id !== "retained")
+		const provider = createProvider({ deleteTaskWithId, postStateToWebview: vi.fn() })
+		const warn = vi.mocked(vscode.window.showWarningMessage)
+		warn.mockClear()
+
+		await webviewMessageHandler(
+			provider,
+			message.type === "deleteTaskWithId" ? message : { ...message, ids: [...message.ids] },
+		)
+
+		expect(deleteTaskWithId).toHaveBeenCalledWith("retained")
+		expect(warn).toHaveBeenCalledExactlyOnceWith("Some task files could not be deleted.")
+	})
+
+	it("awaits the parent cascade before processing its selected child in a batch", async () => {
+		let cascadeDone = false
+		const deleteTaskWithId = vi.fn(async (id: string) => {
+			if (id === "parent") {
+				await Promise.resolve()
+				cascadeDone = true
+			}
+			return cascadeDone
+		})
+		const provider = createProvider({ deleteTaskWithId, postStateToWebview: vi.fn() })
+		const warn = vi.mocked(vscode.window.showWarningMessage)
+		warn.mockClear()
+
+		await webviewMessageHandler(provider, { type: "deleteMultipleTasksWithIds", ids: ["parent", "child"] })
+
+		expect(deleteTaskWithId).toHaveBeenNthCalledWith(1, "parent")
+		expect(deleteTaskWithId).toHaveBeenNthCalledWith(2, "child")
+		expect(warn).not.toHaveBeenCalled()
 	})
 
 	it("covers changed file, image, mention, settings, and TTS dispatch paths", async () => {

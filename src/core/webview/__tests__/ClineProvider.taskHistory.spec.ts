@@ -2,6 +2,8 @@ import { WebviewFocusTracker } from "../WebviewFocusTracker"
 // pnpm --filter roo-cline test core/webview/__tests__/ClineProvider.taskHistory.spec.ts
 
 import * as vscode from "vscode"
+import * as fs from "fs/promises"
+import * as path from "path"
 import { makeCompositeDisposable } from "../../../test-utils/vscode"
 import type { HistoryItem } from "@roo-code/types"
 import { providerIdentifiers, RooCodeEventName } from "@roo-code/types"
@@ -29,6 +31,13 @@ vi.mock("fs/promises", () => ({
 	rmdir: vi.fn().mockResolvedValue(undefined),
 	access: vi.fn().mockResolvedValue(undefined),
 	rm: vi.fn().mockResolvedValue(undefined),
+}))
+
+// This suite supplies virtual storage paths. The real locking and recovery
+// paths are exercised in the persistence and subtask-return integration suites.
+vi.mock("../../../utils/fileLock", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../../../utils/fileLock")>()),
+	withFileLock: async (file: string, action: (resolved: string) => Promise<unknown>) => action(file),
 }))
 
 vi.mock("axios", () => ({
@@ -1029,6 +1038,8 @@ describe("ClineProvider Task History Synchronization", () => {
 			await provider.updateTaskHistory(keep, { broadcast: false })
 			await provider.updateTaskHistory(remove, { broadcast: false })
 
+			vi.mocked(fs.readFile).mockResolvedValueOnce(JSON.stringify(remove))
+
 			// Concurrently: add a new item AND delete "remove-me"
 			const newItem = createHistoryItem({ id: "new-item", task: "New" })
 			await Promise.all([
@@ -1296,7 +1307,7 @@ describe("ClineProvider Task History Synchronization", () => {
 				cancelledIds: ["title-parent"],
 			},
 		])(
-			"cancels title requests as deleted before $name removes the history",
+			"cancels title requests after $name confirms history deletion",
 			async ({ remove, storeMethod, cancelledIds }) => {
 				await provider.updateTaskHistory(
 					createHistoryItem({ id: "title-parent", task: "Parent", childIds: ["title-child"] }),
@@ -1306,16 +1317,27 @@ describe("ClineProvider Task History Synchronization", () => {
 					createHistoryItem({ id: "title-child", task: "Child", parentTaskId: "title-parent" }),
 					{ broadcast: false },
 				)
+				const previousRead = vi.mocked(fs.readFile).getMockImplementation()
+				vi.mocked(fs.readFile).mockImplementation(async (file, ...args) => {
+					if (typeof file === "string" && path.basename(file) === "history_item.json") {
+						return JSON.stringify(provider.taskHistoryStore.get(path.basename(path.dirname(file))))
+					}
+					return previousRead?.(file, ...args) ?? ""
+				})
 				vi.spyOn(ShadowCheckpointService, "deleteTask").mockResolvedValue(undefined)
 				const cancel = vi.spyOn(provider["taskTitleService"], "cancel")
 				const removeHistory = vi.spyOn(provider.taskHistoryStore, storeMethod)
 
-				await remove()
+				try {
+					await remove()
+				} finally {
+					vi.mocked(fs.readFile).mockImplementation(previousRead!)
+				}
 
 				expect(cancel.mock.calls).toEqual(cancelledIds.map((id) => [id, "deleted"]))
 				expect(removeHistory).toHaveBeenCalledOnce()
 				for (const order of cancel.mock.invocationCallOrder) {
-					expect(order).toBeLessThan(removeHistory.mock.invocationCallOrder[0]!)
+					expect(order).toBeGreaterThan(removeHistory.mock.invocationCallOrder[0]!)
 				}
 			},
 		)

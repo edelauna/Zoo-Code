@@ -1204,7 +1204,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 		expect(createTaskWithHistoryItem).toHaveBeenCalledWith(replacedParent)
 	})
 
-	it("keeps directory cleanup and parent restoration when the child history lock failure is swallowed", async () => {
+	it("keeps child files and restores the parent when the child history lock fails", async () => {
 		const pendingAction = {
 			kind: "create_subtask" as const,
 			actionId: "create-action",
@@ -1224,7 +1224,8 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 		const globalStorageDir = await fs.mkdtemp(path.join(os.tmpdir(), "delegation-rollback-cleanup-"))
 		const childDir = path.join(globalStorageDir, "tasks", "child-1")
 		await fs.mkdir(childDir, { recursive: true })
-		await fs.writeFile(path.join(childDir, "ui_messages.json"), "[]")
+		const childMessages = path.join(childDir, "ui_messages.json")
+		await fs.writeFile(childMessages, "[]")
 
 		const parentTask = makeParentTask()
 		const child = { taskId: "child-1", run: vi.fn().mockResolvedValue(undefined) }
@@ -1251,9 +1252,9 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 			createTask,
 			getTaskWithId,
 			handleModeSwitch: vi.fn().mockResolvedValue(undefined),
-			// The real deletion path: the store swallows a per-file history
-			// lock failure, so deleteMany resolves and cleanup continues.
+			// The real provider deletion path consumes the store's rejected IDs.
 			deleteTaskWithId: ClineProvider.prototype.deleteTaskWithId,
+			getTaskHistoryItem: vi.fn().mockReturnValue(childItem),
 			taskTitleService: { cancel: vi.fn() },
 			createTaskWithHistoryItem,
 			log: vi.fn(),
@@ -1269,7 +1270,9 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 					return []
 				}),
 				clearPendingActionIfMatching,
-				deleteMany: vi.fn().mockResolvedValue(undefined),
+				canDeleteTask: vi.fn().mockResolvedValue(true),
+				hasTaskFiles: vi.fn().mockResolvedValue(true),
+				deleteMany: vi.fn().mockResolvedValue(["child-1"]),
 			},
 		} as unknown as ClineProvider
 
@@ -1284,10 +1287,8 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 				}),
 			).rejects.toThrow("Invalid task status transition: interrupted → delegated")
 
-			// The child task directory was removed even though the child's
-			// history lock failed and was swallowed, and the settled parent
-			// was restored before the original rejection surfaced.
-			await expect(fs.access(childDir)).rejects.toMatchObject({ code: "ENOENT" })
+			expect(provider.taskHistoryStore.deleteMany).toHaveBeenCalledWith(["child-1"], new Map())
+			expect(await fs.readFile(childMessages, "utf8")).toBe("[]")
 			expect(clearPendingActionIfMatching).toHaveBeenCalledWith("parent-1", "create-action")
 			expect(createTaskWithHistoryItem).toHaveBeenCalledWith(
 				expect.objectContaining({ status: "interrupted", pendingAction: undefined }),

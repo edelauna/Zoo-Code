@@ -76,13 +76,33 @@ export async function recoverMissingJsonFile(
  * lock. Failure preserves the canonical copy, rather than authorizing recovery
  * of a stale backup after a successful deletion. Missing files are harmless.
  */
-export async function deleteJsonFile(filePath: string): Promise<void> {
-	await withFileLock(filePath, async (absoluteFilePath) => {
+type DeleteJsonPredicate = (existing: unknown) => boolean
+
+export function deleteJsonFile(filePath: string): Promise<void>
+export function deleteJsonFile(filePath: string, shouldDelete: DeleteJsonPredicate): Promise<boolean>
+export async function deleteJsonFile(filePath: string, shouldDelete?: DeleteJsonPredicate): Promise<void | boolean> {
+	const deleted = await withFileLock(filePath, async (absoluteFilePath) => {
+		if (shouldDelete) {
+			const readRecord = async (): Promise<unknown> => {
+				try {
+					return JSON.parse(await fs.readFile(absoluteFilePath, "utf8")) as unknown
+				} catch (error: unknown) {
+					if (getErrorCode(error) === "ENOENT") return undefined
+					throw error
+				}
+			}
+			let existing = await readRecord()
+			if (existing === undefined) {
+				await recoverInterruptedReplacement(absoluteFilePath)
+				existing = await readRecord()
+			}
+			if (!shouldDelete(existing)) return false
+		}
 		let entries: string[]
 		try {
 			entries = await fs.readdir(path.dirname(absoluteFilePath))
 		} catch (error: unknown) {
-			if (getErrorCode(error) === "ENOENT") return
+			if (getErrorCode(error) === "ENOENT") return true
 			throw error
 		}
 		const leftovers = entries.filter((entry) => isReplacementLeftover(absoluteFilePath, entry))
@@ -96,7 +116,9 @@ export async function deleteJsonFile(filePath: string): Promise<void> {
 				if (getErrorCode(error) !== "ENOENT") throw error
 			}
 		}
+		return true
 	})
+	return shouldDelete ? deleted : undefined
 }
 
 /**

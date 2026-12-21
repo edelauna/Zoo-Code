@@ -18,6 +18,7 @@ import {
 	DeltaRejectedError,
 	mergeHistoryDelta,
 	OwnershipRejectedError,
+	recordEngine,
 } from "./taskStoreConcurrency"
 
 export { assertValidTransition, type HistoryItemStatus } from "./taskLifecycle"
@@ -267,66 +268,87 @@ export class TaskHistoryStore {
 		return all
 	}
 
-	/**
-	 * Delete a single task's history item.
-	 *
-	 * Deletion is best-effort: the unlink runs under the same per-file
-	 * advisory lock as `safeWriteJson`, so a locked read-modify-write (for
-	 * example the settlement in `clearPendingActionIfMatching`) cannot
-	 * interleave with it. A lock or unlink failure is swallowed because the
-	 * file may already be deleted; the in-memory eviction and the write
-	 * through still complete.
-	 */
-	async delete(taskId: string): Promise<void> {
-		return this.withLock(async () => {
-			this.cache.delete(taskId)
-			this.taskFileMtimes.delete(taskId)
+	/** Check for an owned disk record before stopping a live task for deletion. */
+	async canDeleteTask(taskId: string): Promise<boolean> {
+		return this.ownsTaskRecord(taskId, await this.readTaskFile(taskId))
+	}
 
-			// Remove per-task file (best-effort)
-			try {
-				const filePath = await this.getTaskFilePath(taskId)
-				await deleteJsonFile(filePath)
-			} catch (error) {
-				if (getErrorCode(error) !== "ENOENT")
-					console.warn("[TaskHistoryStore] Failed to delete task history:", error)
-				// File may already be deleted
-			}
+	/** Report whether files may remain without creating a missing directory. */
+	async hasTaskFiles(taskId: string): Promise<boolean> {
+		try {
+			await fs.lstat(path.dirname(await this.getTaskFilePath(taskId)))
+			return true
+		} catch (error) {
+			return getErrorCode(error) !== "ENOENT"
+		}
+	}
 
-			// Call onWrite callback inside the lock for serialized write-through
-			if (this.onWrite) {
-				await this.onWrite(this.getAll())
-			}
-		})
+	private ownsTaskRecord(taskId: string, disk: unknown): boolean {
+		return (
+			typeof disk === "object" &&
+			disk !== null &&
+			"id" in disk &&
+			disk.id === taskId &&
+			recordEngine(disk as HistoryItem) === this.writer
+		)
 	}
 
 	/**
-	 * Delete multiple tasks' history items in a batch.
-	 *
-	 * Every item follows the `delete` semantics and is attempted even when an
-	 * earlier unlink fails. The single write-through runs once after the
-	 * whole batch.
+	 * Delete a single task's history item if the writer owns it.
+	 * Return false when the file could not be safely deleted.
 	 */
-	async deleteMany(taskIds: string[]): Promise<void> {
-		return this.withLock(async () => {
-			for (const taskId of taskIds) {
-				this.cache.delete(taskId)
-				this.taskFileMtimes.delete(taskId)
+	async delete(taskId: string): Promise<boolean> {
+		return (await this.deleteMany([taskId])).length === 0
+	}
 
-				// Remove per-task file (best-effort)
+	/**
+	 * Delete task records under their file locks. Return IDs that could not
+	 * be deleted, so callers can leave their checkpoints and directories intact.
+	 * Cascades supply parents before children and stop at a rejected record.
+	 */
+	async deleteMany(taskIds: string[], cascadeParents?: ReadonlyMap<string, string>): Promise<string[]> {
+		return this.withLock(async () => {
+			const rejected = new Set<string>()
+			let cacheChanged = false
+			for (const taskId of taskIds) {
+				const parentId = cascadeParents?.get(taskId)
+				if (parentId !== undefined && rejected.has(parentId)) {
+					rejected.add(taskId)
+					continue
+				}
+				if (!(await this.hasTaskFiles(taskId))) {
+					rejected.add(taskId)
+					cacheChanged = this.cache.delete(taskId) || cacheChanged
+					this.taskFileMtimes.delete(taskId)
+					continue
+				}
+
+				let missing = false
 				try {
 					const filePath = await this.getTaskFilePath(taskId)
-					await deleteJsonFile(filePath)
+					const deleted = await deleteJsonFile(filePath, (disk) => {
+						missing = disk === undefined
+						return this.ownsTaskRecord(taskId, disk)
+					})
+					if (!deleted) {
+						rejected.add(taskId)
+						if (!missing) continue
+					}
+					cacheChanged = this.cache.delete(taskId) || deleted || cacheChanged
+					this.taskFileMtimes.delete(taskId)
 				} catch (error) {
-					if (getErrorCode(error) !== "ENOENT")
+					if (getErrorCode(error) === "ENOENT") {
+						cacheChanged = this.cache.delete(taskId) || cacheChanged
+						this.taskFileMtimes.delete(taskId)
+					} else {
 						console.warn("[TaskHistoryStore] Failed to delete task history:", error)
-					// File may already be deleted
+					}
+					rejected.add(taskId)
 				}
 			}
 
-			// Call onWrite callback inside the lock for serialized write-through
-			if (this.onWrite) {
-				await this.onWrite(this.getAll())
-			}
+			if (cacheChanged && this.onWrite) await this.onWrite(this.getAll())
+			return [...rejected]
 		})
 	}
 
