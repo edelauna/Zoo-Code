@@ -373,6 +373,56 @@ describe("TaskHistoryStore reconcileDelegationState", () => {
 		).toBe(replay)
 	})
 
+	it.each(["legacy", "kernel"] as const)("repairs a pair owned by the %s writer", async (writer) => {
+		const owningStore = registerStore(new TaskHistoryStore(tmpDir, { writer }))
+		const child = makeItem({ id: "child", status: "active", parentTaskId: "parent", engine: writer })
+		const parent = makeItem({ id: "parent", status: "delegated", awaitingChildId: child.id, engine: writer })
+		await seedItems([parent, child])
+
+		await owningStore.initialize()
+
+		expect(owningStore.get(child.id)).toEqual({ ...child, status: "interrupted" })
+		expect(owningStore.get(parent.id)).toMatchObject({ id: parent.id, status: "active", engine: writer })
+	})
+
+	it.each(["new disk fields", "child already repaired", "parent already repaired"] as const)(
+		"retains authoritative disk changes during repair: %s",
+		async (scenario) => {
+			const child = makeItem({ id: "child", status: "active", parentTaskId: "parent" })
+			const parent = makeItem({ id: "parent", status: "delegated", awaitingChildId: child.id })
+			await seedItems([parent, child])
+			const tasksDir = path.join(tmpDir, "tasks")
+			const childFile = path.join(tasksDir, child.id, GlobalFileNames.historyItem)
+			const parentFile = path.join(tasksDir, parent.id, GlobalFileNames.historyItem)
+			safeWriteJsonMock.mockImplementation(async (filePath, data, options) => {
+				if (filePath === childFile) {
+					const status = scenario === "child already repaired" ? "interrupted" : child.status
+					await fs.writeFile(childFile, JSON.stringify({ ...child, status, tokensIn: 12 }))
+				}
+				if (filePath === parentFile) {
+					const record =
+						scenario === "parent already repaired"
+							? { ...parent, status: "active", awaitingChildId: undefined }
+							: parent
+					await fs.writeFile(parentFile, JSON.stringify({ ...record, tokensIn: 27 }))
+				}
+				await writeJson(filePath, data, options)
+			})
+
+			await store.initialize()
+
+			expect(JSON.parse(await fs.readFile(childFile, "utf8"))).toEqual({
+				...child,
+				status: "interrupted",
+				tokensIn: 12,
+			})
+			expect(JSON.parse(await fs.readFile(parentFile, "utf8"))).toMatchObject({ status: "active", tokensIn: 27 })
+			expect(store.get(parent.id)?.awaitingChildId).toBeUndefined()
+			const files = await fs.readdir(tasksDir)
+			expect(files.some((file) => file.startsWith(GlobalFileNames.delegationRepairIntent))).toBe(false)
+		},
+	)
+
 	it.each(["child", "parent"])(
 		"quarantines a repair when the %s changes owner at the locked merge",
 		async (target) => {
