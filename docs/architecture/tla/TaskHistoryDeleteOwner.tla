@@ -6,7 +6,8 @@
    Expected: each weakened gate admits a destructive effect.
    Cost: one candidate branch, one descendant and three disk owner states.
    Findings: missing owner, result, or cascade checks permit unsafe deletion.
-   Review ratchet: covered 0, added 2, gap 0. *)
+   Review ratchet: covered 0, added 4, gap 0.
+   The provider integration checks queue independence and recovery from a rejected delete. *)
 CONSTANT Mode
 VARIABLES owner, phase, record, descendant, directory
 vars == <<owner, phase, record, descendant, directory>>

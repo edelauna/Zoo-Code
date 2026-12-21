@@ -230,6 +230,32 @@ describe("subtask return production contract (#2677)", () => {
 		},
 	)
 
+	it("deletes while a history transition is waiting", async () => {
+		let releaseTransition!: () => void
+		const transitionGate = new Promise<void>((resolve) => {
+			releaseTransition = resolve
+		})
+		const transition = provider["enqueueHistoryTaskTransition"](() => transitionGate)
+		const deletion = provider.deleteTaskWithId("parent", false)
+		const completed = vi.fn()
+		void deletion.then(completed, completed)
+
+		try {
+			await vi.waitFor(() => expect(completed).toHaveBeenCalledWith(true))
+		} finally {
+			releaseTransition()
+			await Promise.allSettled([transition, deletion])
+		}
+	})
+
+	it("processes the next deletion after a rejected request", async () => {
+		const failure = new Error("history deletion failed")
+		vi.spyOn(provider.taskHistoryStore, "deleteMany").mockRejectedValueOnce(failure)
+
+		await expect(provider.deleteTaskWithId("parent", false)).rejects.toBe(failure)
+		await expect(provider.deleteTaskWithId("parent", false)).resolves.toBe(true)
+	})
+
 	it("reports an absent history with retained files as incomplete deletion", async () => {
 		const dir = path.join(storage, "tasks", child.taskId)
 		const file = path.join(dir, GlobalFileNames.historyItem)
