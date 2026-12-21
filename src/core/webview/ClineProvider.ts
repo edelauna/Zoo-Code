@@ -165,6 +165,7 @@ import {
 	parentStillAwaitsChild,
 } from "../task-persistence"
 import { readTaskMessages } from "../task-persistence/taskMessages"
+import { OwnershipRejectedError } from "../task-persistence/taskStoreConcurrency"
 import { readFileWithMissingRetry } from "../task-persistence/readFileWithMissingRetry"
 import { TaskTitleService } from "../task-title/TaskTitleService"
 import { getNonce } from "./getNonce"
@@ -793,7 +794,7 @@ export class ClineProvider
 	}
 
 	private async cleanupFailedHistoryTask(task: Task, error: unknown): Promise<void> {
-		if (!(error instanceof PendingActionSettlementError)) {
+		if (!(error instanceof PendingActionSettlementError || error instanceof OwnershipRejectedError)) {
 			return
 		}
 
@@ -1656,6 +1657,7 @@ export class ClineProvider
 
 		const { apiConfiguration, enableCheckpoints, checkpointTimeout, experiments, diffFuzzyThreshold } =
 			await this.getState()
+		await this.taskHistoryStore.assertTaskOwnership(historyItem.id)
 		const task = new Task({
 			provider: this,
 			apiConfiguration,
@@ -5408,8 +5410,11 @@ export class ClineProvider
 							throw error
 						}
 					})
-					.then(admitContinuation, (error) => {
+					.then(admitContinuation, async (error) => {
 						admitContinuation()
+						if (error instanceof OwnershipRejectedError) {
+							await this.cleanupFailedHistoryTask(parentInstance, error)
+						}
 						console.error(
 							`[${ClineProvider.prototype.reopenParentFromDelegation.name}] taskScheduler.schedule failed:`,
 							error,

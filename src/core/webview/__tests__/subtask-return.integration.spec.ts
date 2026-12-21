@@ -203,24 +203,42 @@ describe("subtask return production contract (#2677)", () => {
 		},
 	)
 
-	it("rechecks ownership if the task changes owner while queued for resume", async () => {
+	it("disposes a task whose owner changes while queued without saving messages", async () => {
 		const record = history("queued", { workspace: storage })
 		await provider.taskHistoryStore.upsert(record)
-		let admit: (() => Promise<void>) | undefined
+		await saveTaskMessages({ taskId: record.id, globalStoragePath: storage, messages: [] })
+		await saveApiMessages({
+			taskId: record.id,
+			globalStoragePath: storage,
+			messages: [{ role: "user", content: "Keep this" }],
+		})
+		const dir = path.join(storage, "tasks", record.id)
+		const uiFile = path.join(dir, GlobalFileNames.uiMessages)
+		const apiFile = path.join(dir, GlobalFileNames.apiConversationHistory)
+		const [uiBefore, apiBefore] = await Promise.all([fs.readFile(uiFile, "utf8"), fs.readFile(apiFile, "utf8")])
+		let admit!: () => void
+		const gate = new Promise<void>((resolve) => {
+			admit = resolve
+		})
 		vi.spyOn(provider["taskScheduler"], "schedule").mockImplementation(async (_task, run) => {
-			admit = run
+			await gate
+			await run()
 		})
 		const restored = await provider.createTaskWithHistoryItem(record)
 		const run = vi.spyOn(restored, "run").mockResolvedValue(undefined)
-		const historyPath = path.join(storage, "tasks", record.id, GlobalFileNames.historyItem)
+		const dispose = vi.spyOn(restored, "dispose")
+		const historyPath = path.join(dir, GlobalFileNames.historyItem)
 		const foreign = JSON.stringify({ ...record, engine: "kernel" })
 		await fs.writeFile(historyPath, foreign)
-		if (!admit) throw new Error("Expected a scheduled resume")
 
-		await expect(admit()).rejects.toThrow("rejected a write")
+		admit()
+		await vi.waitFor(() => expect(dispose).toHaveBeenCalledOnce())
 
+		expect(provider["taskRegistry"].getById(record.id)).toBeUndefined()
 		expect(run).not.toHaveBeenCalled()
 		expect(await fs.readFile(historyPath, "utf8")).toBe(foreign)
+		expect(await fs.readFile(uiFile, "utf8")).toBe(uiBefore)
+		expect(await fs.readFile(apiFile, "utf8")).toBe(apiBefore)
 	})
 
 	it("writes the legacy engine through the provider's store", async () => {
