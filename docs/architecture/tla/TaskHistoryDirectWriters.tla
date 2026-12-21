@@ -1,24 +1,33 @@
 ---- MODULE TaskHistoryDirectWriters ----
-(* Source: setAutoTitleIfAbsent, clearPendingActionIfMatching, and migration.
+(* Source: setAutoTitleIfAbsent and clearPendingActionIfMatching.
    Sink: their locked safeWriteJson merge callbacks.
    Failure: a foreign write changes a task's title or pending action.
    Invariant: only the current owner changes an existing record.
    Expected: removing the locked guard admits a foreign write.
-   Cost: two engines, two owner views, and three operation kinds.
+   Cost: two engines, two operation kinds and one write attempt.
+   Migration preserves existing records and is covered by separate tests.
    Findings: both negative modes let a foreign writer mutate the record.
-   Review ratchet: covered 0, added 0, gap 0. *)
+   Review ratchet: covered 0, added 1, gap 0. *)
 CONSTANT Mode
-VARIABLES owner, cached, writer, op
+VARIABLES owner, observed, writer, op, decided, committed
 Engines == {"legacy", "kernel"}
-vars == <<owner, cached, writer, op>>
-Init == /\ owner \in Engines /\ cached \in Engines
-        /\ writer \in Engines /\ op \in {"title", "settle", "migrate"}
-Next == UNCHANGED vars
+vars == <<owner, observed, writer, op, decided, committed>>
+Init == /\ owner \in Engines /\ observed = owner
+        /\ writer \in Engines /\ op \in {"title", "settle"}
+        /\ decided = FALSE /\ committed = FALSE
+Transfer ==
+    /\ ~decided /\ owner = observed
+    /\ owner' \in Engines \ {owner}
+    /\ UNCHANGED <<observed, writer, op, decided, committed>>
+TryCommit ==
+    /\ ~decided
+    /\ op = "settle" \/ observed = writer
+    /\ committed' = (IF Mode = "NoGuard" THEN TRUE
+                      ELSE IF Mode = "CacheOnly" THEN observed = writer
+                      ELSE owner = writer)
+    /\ decided' = TRUE
+    /\ UNCHANGED <<owner, observed, writer, op>>
+Next == Transfer \/ TryCommit
 Spec == Init /\ [][Next]_vars
-CanWrite ==
-    IF op = "migrate" THEN FALSE
-    ELSE IF Mode = "NoGuard" THEN TRUE
-    ELSE IF Mode = "CacheOnly" THEN cached = writer
-    ELSE owner = writer
-OwnerProtected == CanWrite => owner = writer
+OwnerProtected == committed => owner = writer
 ====
