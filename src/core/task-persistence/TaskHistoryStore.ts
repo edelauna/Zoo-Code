@@ -487,6 +487,9 @@ export class TaskHistoryStore {
 					if (child && recordEngine(child) !== this.writer) continue
 
 					if (!child) {
+						// An unreadable or newly restored child can be absent from the startup cache.
+						// Only a genuinely missing file permits repairing this as an orphan.
+						if (!(await this.isTaskHistoryMissing(item.awaitingChildId))) continue
 						await this.upsertCore(
 							{
 								...item,
@@ -954,6 +957,15 @@ export class TaskHistoryStore {
 			},
 		})
 		return written
+	}
+
+	private async isTaskHistoryMissing(taskId: string): Promise<boolean> {
+		try {
+			await readFileWithMissingRetry(await this.getTaskFilePath(taskId))
+			return false
+		} catch (error) {
+			return getErrorCode(error) === "ENOENT"
+		}
 	}
 
 	/**

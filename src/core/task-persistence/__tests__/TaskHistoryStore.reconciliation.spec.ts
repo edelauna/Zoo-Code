@@ -212,6 +212,19 @@ describe("TaskHistoryStore reconcileDelegationState", () => {
 		expect(repaired?.delegatedToId).toBeUndefined()
 	})
 
+	it("keeps a parent delegated when the child's history exists but cannot be parsed", async () => {
+		const child = makeItem({ id: "unreadable-child" })
+		const parent = makeItem({ id: "delegated-parent", status: "delegated", awaitingChildId: child.id })
+		await seedItems([parent, child])
+		const childFile = path.join(tmpDir, "tasks", child.id, GlobalFileNames.historyItem)
+		await fs.writeFile(childFile, "{")
+
+		await store.initialize()
+
+		expect(store.get(parent.id)).toEqual(parent)
+		expect(await fs.readFile(childFile, "utf8")).toBe("{")
+	})
+
 	it("repairs interrupted handoff: delegated parent with completed child → active", async () => {
 		const child = makeItem({
 			id: "child-2",
@@ -360,28 +373,35 @@ describe("TaskHistoryStore reconcileDelegationState", () => {
 		).toBe(replay)
 	})
 
-	it("quarantines a repair when the child changes owner at the locked merge", async () => {
-		const child = makeItem({ id: "child", status: "active", parentTaskId: "parent" })
-		const parent = makeItem({ id: "parent", status: "delegated", awaitingChildId: child.id })
-		const foreign = { ...child, engine: "kernel" }
-		await seedItems([parent, child])
-		const tasksDir = path.join(tmpDir, "tasks")
-		const childFile = path.join(tasksDir, child.id, GlobalFileNames.historyItem)
-		const parentFile = path.join(tasksDir, parent.id, GlobalFileNames.historyItem)
-		safeWriteJsonMock.mockImplementation(async (filePath, data, options) => {
-			if (filePath === childFile) await fs.writeFile(childFile, JSON.stringify(foreign))
-			await writeJson(filePath, data, options)
-		})
+	it.each(["child", "parent"])(
+		"quarantines a repair when the %s changes owner at the locked merge",
+		async (target) => {
+			const child = makeItem({ id: "child", status: "active", parentTaskId: "parent" })
+			const parent = makeItem({ id: "parent", status: "delegated", awaitingChildId: child.id })
+			const foreign = { ...(target === "child" ? child : parent), engine: "kernel" }
+			await seedItems([parent, child])
+			const tasksDir = path.join(tmpDir, "tasks")
+			const childFile = path.join(tasksDir, child.id, GlobalFileNames.historyItem)
+			const parentFile = path.join(tasksDir, parent.id, GlobalFileNames.historyItem)
+			safeWriteJsonMock.mockImplementation(async (filePath, data, options) => {
+				if (filePath === (target === "child" ? childFile : parentFile)) {
+					await fs.writeFile(filePath, JSON.stringify(foreign))
+				}
+				await writeJson(filePath, data, options)
+			})
 
-		await store.initialize()
+			await store.initialize()
 
-		expect(JSON.parse(await fs.readFile(childFile, "utf8"))).toEqual(foreign)
-		expect(JSON.parse(await fs.readFile(parentFile, "utf8"))).toEqual(parent)
-		const files = await fs.readdir(tasksDir)
-		expect(files.some((file) => file.startsWith(`${GlobalFileNames.delegationRepairIntent}.quarantine-`))).toBe(
-			true,
-		)
-	})
+			expect(JSON.parse(await fs.readFile(childFile, "utf8"))).toEqual(
+				target === "child" ? foreign : { ...child, status: "interrupted" },
+			)
+			expect(JSON.parse(await fs.readFile(parentFile, "utf8"))).toEqual(target === "parent" ? foreign : parent)
+			const files = await fs.readdir(tasksDir)
+			expect(files.some((file) => file.startsWith(`${GlobalFileNames.delegationRepairIntent}.quarantine-`))).toBe(
+				true,
+			)
+		},
+	)
 
 	it("replays an intent after a child-only write and removes it after completion", async () => {
 		const child = makeItem({ id: "child-replay", status: "active", parentTaskId: "parent-replay" })
