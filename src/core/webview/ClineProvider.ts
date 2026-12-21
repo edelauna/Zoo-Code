@@ -2897,8 +2897,10 @@ export class ClineProvider
 			}
 
 			// Stop a live task before deleting its history so its final save cannot recreate the record.
+			const isInDeleteScope = (task: Task | undefined) =>
+				task !== undefined && (task.taskId === id || cascadeParents.has(task.taskId))
 			const current = this.getCurrentTask()
-			if (current && (current.taskId === id || cascadeParents.has(current.taskId))) {
+			if (current && isInDeleteScope(current)) {
 				const lineage: string[] = []
 				for (
 					let next: string | undefined = current.taskId;
@@ -2908,13 +2910,12 @@ export class ClineProvider
 					lineage.push(next)
 				}
 				const owned = await Promise.all(lineage.map((taskId) => this.taskHistoryStore.canDeleteTask(taskId)))
-				if (this.getCurrentTask() !== current) {
-					this.log(
-						`[deleteTaskWithId] Current task changed while checking ownership for ${id}; retry deletion`,
-					)
-					return
+				const newCurrent = this.getCurrentTask()
+				if (newCurrent === current) {
+					if (owned.every(Boolean)) await this.removeClineFromStack()
+				} else if (isInDeleteScope(newCurrent)) {
+					throw new Error(`Current task changed while checking ownership for ${id}. Retry deletion.`)
 				}
-				if (owned.every(Boolean)) await this.removeClineFromStack()
 			}
 
 			const rejected = new Set(await this.taskHistoryStore.deleteMany(allIdsToDelete, cascadeParents))
@@ -2928,7 +2929,7 @@ export class ClineProvider
 
 			for (const taskId of allIdsToDelete) {
 				if (rejected.has(taskId)) {
-					this.log(`[deleteTaskWithId] History deletion not confirmed for ${taskId}; retaining its files`)
+					this.log(`[deleteTaskWithId] History deletion not confirmed for ${taskId}. Keeping its files`)
 					continue
 				}
 				this.taskTitleService.cancel(taskId, "deleted")

@@ -808,7 +808,9 @@ const scenarios: Scenario[] = [
 		check: (state) => {
 			if (!state.disk["child-a"]) return ["foreign record was deleted"]
 			const phase = state.operations["delete-a"]?.phase
-			return phase === "done" ? ["foreign delete completed without skipping"] : []
+			return phase === "done" || phase === "rejected" || phase === "failed"
+				? ["foreign delete terminated without skipping"]
+				: []
 		},
 	},
 	{
