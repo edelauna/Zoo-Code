@@ -399,8 +399,11 @@ describe("TaskHistoryStore reconcileDelegationState", () => {
 
 		await store.initialize()
 
-		expect(store.get(child.id)).toEqual(child)
-		expect(store.get(parent.id)).toEqual(parent)
+		for (const item of [parent, child, newChild]) {
+			expect(store.get(item.id)).toEqual(item)
+			const file = path.join(tasksDir, item.id, GlobalFileNames.historyItem)
+			expect(JSON.parse(await fs.readFile(file, "utf8"))).toEqual(item)
+		}
 		const files = await fs.readdir(tasksDir)
 		expect(files.some((file) => file.startsWith(`${GlobalFileNames.delegationRepairIntent}.quarantine-`))).toBe(
 			true,
@@ -410,6 +413,7 @@ describe("TaskHistoryStore reconcileDelegationState", () => {
 	it.each([
 		{ writer: "legacy", replay: false },
 		{ writer: "kernel", replay: false },
+		{ writer: "legacy", replay: true },
 		{ writer: "kernel", replay: true },
 	] as const)("repairs a pair owned by the $writer writer, replay=$replay", async ({ writer, replay }) => {
 		const owningStore = registerStore(new TaskHistoryStore(tmpDir, { writer }))
@@ -421,9 +425,20 @@ describe("TaskHistoryStore reconcileDelegationState", () => {
 
 		await owningStore.initialize()
 		await expect(fs.access(intent)).rejects.toMatchObject({ code: "ENOENT" })
+		const tasksDir = path.dirname(intent)
+		const files = await fs.readdir(tasksDir)
+		expect(files.some((file) => file.startsWith(`${GlobalFileNames.delegationRepairIntent}.quarantine-`))).toBe(
+			false,
+		)
 
-		expect(owningStore.get(child.id)).toEqual({ ...child, status: "interrupted" })
-		expect(owningStore.get(parent.id)).toMatchObject({ id: parent.id, status: "active", engine: writer })
+		const expectedChild = { ...child, status: "interrupted" }
+		const expectedParent = { ...parent, status: "active", awaitingChildId: undefined }
+		expect(owningStore.get(child.id)).toEqual(expectedChild)
+		expect(owningStore.get(parent.id)).toEqual(expectedParent)
+		const childFile = path.join(tasksDir, child.id, GlobalFileNames.historyItem)
+		const parentFile = path.join(tasksDir, parent.id, GlobalFileNames.historyItem)
+		expect(JSON.parse(await fs.readFile(childFile, "utf8"))).toEqual(expectedChild)
+		expect(JSON.parse(await fs.readFile(parentFile, "utf8"))).toEqual(expectedParent)
 	})
 
 	it.each(["new disk fields", "child already repaired", "parent already repaired"] as const)(
