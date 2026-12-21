@@ -204,6 +204,19 @@ describe("subtask return production contract (#2677)", () => {
 		},
 	)
 
+	it("opens and resumes an existing legacy record without an engine marker", async () => {
+		const record = history("legacy-open", { workspace: storage })
+		await provider.taskHistoryStore.upsert(record)
+		const file = path.join(storage, "tasks", record.id, GlobalFileNames.historyItem)
+		await fs.writeFile(file, JSON.stringify(record))
+		const run = vi.spyOn(Task.prototype, "run").mockResolvedValue(undefined)
+
+		await provider.showTaskWithId(record.id)
+		await vi.waitFor(() => expect(run).toHaveBeenCalledOnce())
+
+		expect(provider.getCurrentTask()?.taskId).toBe(record.id)
+	})
+
 	it("disposes a task whose owner changes while queued without saving messages", async () => {
 		const record = history("queued", { workspace: storage })
 		await provider.taskHistoryStore.upsert(record)

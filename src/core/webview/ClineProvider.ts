@@ -1759,7 +1759,9 @@ export class ClineProvider
 						return { messageIndex, apiConversationHistoryIndex }
 					})()
 
-					if (messageIndex !== -1) {
+					if (messageIndex !== -1 && !task.abort && !task.abandoned) {
+						await this.taskHistoryStore.assertTaskOwnership(task.taskId)
+						if (task.abort || task.abandoned) return
 						// Remove the target message and all subsequent messages
 						await task.overwriteClineMessages(task.clineMessages.slice(0, messageIndex))
 
