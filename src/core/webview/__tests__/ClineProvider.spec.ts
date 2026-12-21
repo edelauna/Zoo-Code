@@ -6927,6 +6927,26 @@ describe("webviewMessageHandler no-floating-promises coverage", () => {
 		expect(warn).toHaveBeenCalledExactlyOnceWith("Some task files could not be deleted.")
 	})
 
+	it("awaits the parent cascade before processing its selected child in a batch", async () => {
+		let cascadeDone = false
+		const deleteTaskWithId = vi.fn(async (id: string) => {
+			if (id === "parent") {
+				await Promise.resolve()
+				cascadeDone = true
+			}
+			return cascadeDone
+		})
+		const provider = createProvider({ deleteTaskWithId, postStateToWebview: vi.fn() })
+		const warn = vi.mocked(vscode.window.showWarningMessage)
+		warn.mockClear()
+
+		await webviewMessageHandler(provider, { type: "deleteMultipleTasksWithIds", ids: ["parent", "child"] })
+
+		expect(deleteTaskWithId).toHaveBeenNthCalledWith(1, "parent")
+		expect(deleteTaskWithId).toHaveBeenNthCalledWith(2, "child")
+		expect(warn).not.toHaveBeenCalled()
+	})
+
 	it("covers changed file, image, mention, settings, and TTS dispatch paths", async () => {
 		const { openFile } = await import("../../../integrations/misc/open-file")
 		const { openImage, saveImage } = await import("../../../integrations/misc/image-handler")

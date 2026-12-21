@@ -1270,6 +1270,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 				}),
 				clearPendingActionIfMatching,
 				canDeleteTask: vi.fn().mockResolvedValue(true),
+				hasTaskFiles: vi.fn().mockResolvedValue(true),
 				deleteMany: vi.fn().mockResolvedValue(["child-1"]),
 			},
 		} as unknown as ClineProvider

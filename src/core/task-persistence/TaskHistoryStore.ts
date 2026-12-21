@@ -273,6 +273,16 @@ export class TaskHistoryStore {
 		return this.ownsTaskRecord(taskId, await this.readTaskFile(taskId))
 	}
 
+	/** Report whether files may remain without creating a missing directory. */
+	async hasTaskFiles(taskId: string): Promise<boolean> {
+		try {
+			await fs.lstat(path.dirname(await this.getTaskFilePath(taskId)))
+			return true
+		} catch (error) {
+			return getErrorCode(error) !== "ENOENT"
+		}
+	}
+
 	private ownsTaskRecord(taskId: string, disk: unknown): boolean {
 		return (
 			typeof disk === "object" &&

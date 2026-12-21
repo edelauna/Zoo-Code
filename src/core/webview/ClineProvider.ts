@@ -2929,10 +2929,14 @@ export class ClineProvider
 			const workspaceDir = this.cwd
 			const { getTaskDirectoryPath } = await import("../../utils/storage")
 			const globalStoragePath = this.contextProxy.globalStorageUri.fsPath
+			let completed = true
 
 			for (const taskId of allIdsToDelete) {
 				if (rejected.has(taskId)) {
-					this.log(`[deleteTaskWithId] History deletion not confirmed for ${taskId}. Keeping its files`)
+					if (await this.taskHistoryStore.hasTaskFiles(taskId)) {
+						completed = false
+						this.log(`[deleteTaskWithId] History deletion not confirmed for ${taskId}. Keeping its files`)
+					}
 					continue
 				}
 				this.taskTitleService.cancel(taskId, "deleted")
@@ -2957,11 +2961,11 @@ export class ClineProvider
 			}
 
 			await this.postStateToWebview()
-			return rejected.size === 0
+			return completed
 		} catch (error) {
 			// If task is not found, just remove it from state
 			if (error instanceof Error && error.message === "Task not found") {
-				return this.deleteTaskFromState(id)
+				return (await this.deleteTaskFromState(id)) || !(await this.taskHistoryStore.hasTaskFiles(id))
 			}
 			throw error
 		}

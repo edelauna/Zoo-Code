@@ -187,6 +187,25 @@ describe("subtask return production contract (#2677)", () => {
 		expect(persisted).toMatchObject({ engine: "legacy" })
 	})
 
+	it("treats a child already removed by a parent cascade as deleted", async () => {
+		await expect(provider.deleteTaskWithId("parent")).resolves.toBe(true)
+		await expect(provider.deleteTaskWithId(child.taskId)).resolves.toBe(true)
+		const dir = path.join(storage, "tasks", child.taskId)
+		await expect(fs.access(dir)).rejects.toMatchObject({ code: "ENOENT" })
+	})
+
+	it("reports an absent history with retained files as incomplete deletion", async () => {
+		const dir = path.join(storage, "tasks", child.taskId)
+		const file = path.join(dir, GlobalFileNames.historyItem)
+		const messages = path.join(dir, GlobalFileNames.uiMessages)
+		await fs.writeFile(messages, "[]")
+		await fs.unlink(file)
+
+		await expect(provider.deleteTaskWithId(child.taskId)).resolves.toBe(false)
+
+		expect(await fs.readFile(messages, "utf8")).toBe("[]")
+	})
+
 	it("stops an owned live task before deleting its history", async () => {
 		const abort = vi.spyOn(child, "abortTask")
 		const removeHistory = vi.spyOn(provider.taskHistoryStore, "deleteMany")
