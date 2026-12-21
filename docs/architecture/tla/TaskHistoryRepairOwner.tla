@@ -5,7 +5,9 @@
    Invariants: foreign writes are forbidden; parent follows child.
    Cost: one durable intent, two owners and one committed prefix.
    Findings: dropping either write guard admits a foreign write.
-   Review ratchet: covered 1, added 1, gap 0. *)
+   If the parent becomes foreign after the child commit, the child stays interrupted.
+   A quarantined intent is retained for diagnosis and is excluded from replay.
+   Review ratchet: covered 1, added 4, gap 0. *)
 CONSTANT Mode
 VARIABLES parentOwned, childOwned, phase, childRepaired, parentRepaired, foreignWrite
 vars == <<parentOwned, childOwned, phase, childRepaired, parentRepaired, foreignWrite>>

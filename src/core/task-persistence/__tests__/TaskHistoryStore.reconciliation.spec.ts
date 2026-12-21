@@ -403,6 +403,47 @@ describe("TaskHistoryStore reconcileDelegationState", () => {
 		},
 	)
 
+	it.each(["child changed", "parent changed", "child deleted"] as const)(
+		"quarantines a stale repair at the locked merge: %s",
+		async (scenario) => {
+			const child = makeItem({ id: "child", status: "active", parentTaskId: "parent" })
+			const parent = makeItem({ id: "parent", status: "delegated", awaitingChildId: child.id })
+			await seedItems([parent, child])
+			const tasksDir = path.join(tmpDir, "tasks")
+			const childFile = path.join(tasksDir, child.id, GlobalFileNames.historyItem)
+			const parentFile = path.join(tasksDir, parent.id, GlobalFileNames.historyItem)
+			const changedChild = { ...child, status: "completed" }
+			const changedParent = { ...parent, awaitingChildId: "new-child" }
+			safeWriteJsonMock.mockImplementation(async (filePath, data, options) => {
+				if (filePath === parentFile && scenario === "parent changed") {
+					await fs.writeFile(parentFile, JSON.stringify(changedParent))
+				}
+				if (filePath === childFile) {
+					if (scenario === "child changed") await fs.writeFile(childFile, JSON.stringify(changedChild))
+					if (scenario === "child deleted") await fs.unlink(childFile)
+				}
+				await writeJson(filePath, data, options)
+			})
+
+			await store.initialize()
+
+			expect(JSON.parse(await fs.readFile(parentFile, "utf8"))).toEqual(
+				scenario === "parent changed" ? changedParent : parent,
+			)
+			if (scenario === "child deleted") {
+				await expect(fs.access(childFile)).rejects.toMatchObject({ code: "ENOENT" })
+			} else {
+				expect(JSON.parse(await fs.readFile(childFile, "utf8"))).toEqual(
+					scenario === "child changed" ? changedChild : { ...child, status: "interrupted" },
+				)
+			}
+			const files = await fs.readdir(tasksDir)
+			expect(files.some((file) => file.startsWith(`${GlobalFileNames.delegationRepairIntent}.quarantine-`))).toBe(
+				true,
+			)
+		},
+	)
+
 	it("replays an intent after a child-only write and removes it after completion", async () => {
 		const child = makeItem({ id: "child-replay", status: "active", parentTaskId: "parent-replay" })
 		const parent = makeItem({
