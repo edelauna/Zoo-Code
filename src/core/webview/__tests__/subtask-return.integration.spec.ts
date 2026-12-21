@@ -184,6 +184,44 @@ describe("subtask return production contract (#2677)", () => {
 		expect(persisted).toMatchObject({ engine: "legacy" })
 	})
 
+	it.each([
+		{ operation: "return", foreignTask: "parent" },
+		{ operation: "abandon", foreignTask: "parent" },
+		{ operation: "return", foreignTask: "child" },
+		{ operation: "abandon", foreignTask: "child" },
+	] as const)(
+		"keeps the live child and files intact when a foreign $foreignTask blocks $operation",
+		async ({ operation, foreignTask }) => {
+			if (operation === "abandon") {
+				const stored = provider.taskHistoryStore.get("child")!
+				await provider.taskHistoryStore.upsert({ ...stored, status: "interrupted" })
+			}
+			expect(provider.getCurrentTask()).toBe(child)
+			const abort = vi.spyOn(child, "abortTask")
+			const old = savedCompletion(storage)
+			const foreignFile = path.join(storage, "tasks", foreignTask, GlobalFileNames.historyItem)
+			const foreignRecord = { ...old[foreignTask], engine: "kernel" }
+			await fs.writeFile(foreignFile, JSON.stringify(foreignRecord))
+
+			const result =
+				operation === "return"
+					? provider.reopenParentFromDelegation({
+							parentTaskId: "parent",
+							childTaskId: "child",
+							completionResultSummary: "9",
+						})
+					: provider.abandonSubtask("child")
+			await expect(result).rejects.toThrow("rejected a write")
+			const after = savedCompletion(storage)
+			expect(after.child).toEqual(foreignTask === "child" ? foreignRecord : old.child)
+			expect(after.parent).toEqual(foreignTask === "parent" ? foreignRecord : old.parent)
+			expect(provider.getCurrentTask()).toBe(child)
+			expect(abort).not.toHaveBeenCalled()
+			expect(after.ui).toBe(old.ui)
+			expect(after.api).toBe(old.api)
+		},
+	)
+
 	it("does not publish an isolated completed status while the parent still awaits this child", async () => {
 		const completed = vi.fn()
 		provider.on(RooCodeEventName.TaskCompleted, completed)

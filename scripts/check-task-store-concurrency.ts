@@ -74,6 +74,7 @@ interface OperationSpec {
 	externalSnapshot?: boolean
 	allowRefreshAfterRead?: boolean
 	publishCacheAtEnd?: boolean
+	pairOwnerPreflight?: boolean
 	/**
 	 * "auto-title" mirrors TaskHistoryStore.setAutoTitleIfAbsent: under the file lock the write is
 	 * skipped when the persisted record is gone or already carries an autoTitle, and a commit copies
@@ -288,6 +289,7 @@ const operationSpecs: Record<OperationId, OperationSpec> = {
 	},
 	"complete-a": {
 		id: "complete-a",
+		pairOwnerPreflight: true,
 		host: "A",
 		externalSnapshot: true,
 		publishCacheAtEnd: true,
@@ -335,6 +337,7 @@ const operationSpecs: Record<OperationId, OperationSpec> = {
 	},
 	"abandon-b": {
 		id: "abandon-b",
+		pairOwnerPreflight: true,
 		host: "B",
 		publishCacheAtEnd: true,
 		isEnabled: (snapshot) =>
@@ -431,6 +434,17 @@ function nextSteps(state: ModelState, scenario: Scenario): TraceStep[] {
 					const target = next.operations[spec.id]!
 					if (spec.externalSnapshot) next.hostMutexes[spec.host] = spec.id
 					target.writes = prepareWrites(next, spec, target)
+					if (
+						spec.pairOwnerPreflight &&
+						target.writes.some(({ taskId }) => {
+							const disk = next.disk[taskId]
+							return !disk || (disk.engine ?? "legacy") !== (spec.writer ?? "legacy")
+						})
+					) {
+						target.phase = "rejected"
+						delete next.hostMutexes[spec.host]
+						return
+					}
 					target.phase = "prepared"
 				}),
 			)
@@ -791,6 +805,15 @@ const foreignWriter = { ...operationSpecs["metadata-b"], writer: "kernel" } as c
 const legacyOwnedParent = { parent: item("parent", { engine: "legacy" }) }
 
 const scenarios: Scenario[] = [
+	{
+		name: "pair rejects known foreign second record",
+		initialRecords: {
+			...baseRecords(),
+			parent: { ...getRequired(baseRecords(), "parent"), engine: "kernel" },
+		},
+		operations: [operationSpecs["complete-a"]],
+		check: (state) => (state.commits.length ? ["pair committed with an already foreign second record"] : []),
+	},
 	{
 		name: "foreign engine write rejection",
 		initialRecords: legacyOwnedParent,

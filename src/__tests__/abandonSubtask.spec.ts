@@ -30,6 +30,7 @@ function makeTaskHistoryStoreStub(childItem: { id: string }, parentItem: { id: s
 	)
 
 	return {
+		assertPairOwnership: vi.fn().mockResolvedValue(undefined),
 		atomicUpdatePair,
 		get: vi.fn<(id: string) => unknown>((id) => itemMap.get(id)),
 	}

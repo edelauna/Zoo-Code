@@ -328,6 +328,123 @@ describe("TaskHistoryStore real cross-host locking", () => {
 		}
 	})
 
+	it.each([
+		{ foreign: "first", engine: "kernel" },
+		{ foreign: "second", engine: "kernel" },
+		{ foreign: "second", engine: "future-engine" },
+	])("changes neither record when the $foreign owner is $engine", async ({ foreign, engine }) => {
+		const storagePath = await fs.mkdtemp(path.join(os.tmpdir(), "task-history-foreign-pair-"))
+		const store = new TaskHistoryStore(storagePath, { writer: "legacy" })
+		try {
+			await store.initialize()
+			await store.upsert(item("first"))
+			await store.upsert(item("second"))
+			const foreignFile = path.join(storagePath, "tasks", foreign, "history_item.json")
+			await fs.writeFile(foreignFile, JSON.stringify({ ...item(foreign), engine }))
+			const update = vi.fn((task: HistoryItem) => ({ ...task, task: "Changed" }))
+			await expect(store.atomicUpdatePair("first", "second", update, update)).rejects.toBeInstanceOf(
+				OwnershipRejectedError,
+			)
+			expect(update).not.toHaveBeenCalled()
+			expect(store.get(foreign)?.engine).toBe(engine)
+			for (const id of ["first", "second"]) {
+				const file = path.join(storagePath, "tasks", id, "history_item.json")
+				expect(JSON.parse(await fs.readFile(file, "utf8"))).toMatchObject({ task: id })
+			}
+		} finally {
+			store.dispose()
+			await fs.rm(storagePath, { recursive: true, force: true })
+		}
+	})
+
+	it.each(["missing", "unreadable"])("rejects a pair before writing if peer history is %s", async (state) => {
+		const storagePath = await fs.mkdtemp(path.join(os.tmpdir(), "task-history-pair-unavailable-"))
+		const store = new TaskHistoryStore(storagePath, { writer: "legacy" })
+		try {
+			await store.initialize()
+			await store.upsert(item("first"))
+			await store.upsert(item("second"))
+			const firstFile = path.join(storagePath, "tasks", "first", "history_item.json")
+			const secondFile = path.join(storagePath, "tasks", "second", "history_item.json")
+			const originalFirst = await fs.readFile(firstFile, "utf8")
+			if (state === "missing") await fs.unlink(secondFile)
+			else await fs.writeFile(secondFile, "{")
+
+			await expect(
+				store.atomicUpdatePair(
+					"first",
+					"second",
+					(record) => ({ ...record, task: "updated first" }),
+					(record) => ({ ...record, task: "updated second" }),
+				),
+			).rejects.toThrow("second missing or unreadable on disk")
+			expect(await fs.readFile(firstFile, "utf8")).toBe(originalFirst)
+			if (state === "missing") await expect(fs.access(secondFile)).rejects.toMatchObject({ code: "ENOENT" })
+			else expect(await fs.readFile(secondFile, "utf8")).toBe("{")
+		} finally {
+			store.dispose()
+			await fs.rm(storagePath, { recursive: true, force: true })
+		}
+	})
+
+	it("keeps and rolls forward an eligible partial pair after a late ownership change", async () => {
+		const storagePath = await fs.mkdtemp(path.join(os.tmpdir(), "task-history-pair-owner-cut-"))
+		const store = new TaskHistoryStore(storagePath, { writer: "legacy" })
+		const fresh = new TaskHistoryStore(storagePath, { writer: "legacy" })
+		try {
+			await store.initialize()
+			const parent = { ...item("parent"), status: "delegated" as const, awaitingChildId: "child" }
+			const child = {
+				...item("child"),
+				parentTaskId: parent.id,
+				pendingAction: createAction("awaited", "finish"),
+			}
+			await store.upsert(parent)
+			await store.upsert(child)
+			const parentFile = path.join(storagePath, "tasks", parent.id, "history_item.json")
+			const baseWrite = store["writeTaskFile"].bind(store)
+			const writeWithOwnerChange: WriteTaskFile = async (record, delta, creationEngine) => {
+				const saved = await baseWrite(record, delta, creationEngine)
+				if (record.id === child.id) {
+					await fs.writeFile(parentFile, JSON.stringify({ ...parent, engine: "kernel" }))
+				}
+				return saved
+			}
+			store["writeTaskFile"] = writeWithOwnerChange
+
+			await expect(
+				store.atomicUpdatePair(
+					child.id,
+					parent.id,
+					(record) => ({ ...record, status: "completed", pendingAction: undefined }),
+					(record) => ({ ...record, status: "active", awaitingChildId: undefined }),
+				),
+			).rejects.toBeInstanceOf(OwnershipRejectedError)
+			expect(store.get(child.id)).toMatchObject({ status: "completed" })
+			expect(store.get(child.id)?.pendingAction).toBeUndefined()
+			expect(JSON.parse(await fs.readFile(parentFile, "utf8"))).toMatchObject({
+				status: "delegated",
+				engine: "kernel",
+				awaitingChildId: "child",
+			})
+
+			expect(store.get(parent.id)?.engine).toBe("kernel")
+			// The rejected write leaves the child committed and the foreign parent unchanged.
+			// Restore legacy ownership to exercise ADR-0005 roll-forward. Startup
+			// reconciliation of an ownership mismatch is tracked in #18.
+			await fs.writeFile(parentFile, JSON.stringify({ ...parent, engine: "legacy" }))
+			await fresh.initialize()
+			expect(fresh.get(parent.id)).toMatchObject({ status: "active", completedByChildId: child.id })
+			expect(fresh.get(parent.id)?.awaitingChildId).toBeUndefined()
+			expect(fresh.get(child.id)).toMatchObject({ status: "completed" })
+			expect(fresh.get(child.id)?.pendingAction).toBeUndefined()
+		} finally {
+			store.dispose()
+			fresh.dispose()
+			await fs.rm(storagePath, { recursive: true, force: true })
+		}
+	})
+
 	it("preserves a recovered record instead of overwriting it during legacy migration", async () => {
 		const storagePath = await fs.mkdtemp(path.join(os.tmpdir(), "task-history-migrate-"))
 		const store = new TaskHistoryStore(storagePath, { writer: "legacy" })

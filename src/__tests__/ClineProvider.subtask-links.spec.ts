@@ -45,6 +45,7 @@ function makeLinkProvider() {
 		atomicReadAndUpdate: vi.fn(async (taskId: string, update: (item: HistoryItem) => HistoryItem) => {
 			records.set(taskId, update(records.get(taskId)!))
 		}),
+		assertPairOwnership: vi.fn().mockResolvedValue(undefined),
 		atomicUpdatePair: vi.fn(
 			async (
 				firstId: string,

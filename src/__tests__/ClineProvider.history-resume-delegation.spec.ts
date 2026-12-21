@@ -95,6 +95,7 @@ function makeTaskHistoryStoreStub<Child extends { id: string }, Parent extends {
 	)
 
 	return {
+		assertPairOwnership: vi.fn().mockResolvedValue(undefined),
 		atomicUpdatePair: overrides.atomicUpdatePair ?? atomicUpdatePair,
 		get: vi.fn((id: string) => itemMap.get(id)),
 		invalidate: vi.fn().mockResolvedValue(undefined),
@@ -107,6 +108,7 @@ function makeStatefulTaskHistoryStore(...items: HistoryItem[]) {
 	return {
 		get: vi.fn((id: string) => itemMap.get(id)),
 		invalidate: vi.fn().mockResolvedValue(undefined),
+		assertPairOwnership: vi.fn().mockResolvedValue(undefined),
 		atomicUpdatePair: vi.fn(
 			async (
 				firstId: string,
@@ -1634,7 +1636,11 @@ describe("History resume delegation - parent metadata transitions", () => {
 				getCurrentTask: vi.fn(() => null),
 				removeClineFromStack: vi.fn(),
 				createTaskWithHistoryItem: vi.fn(),
-				taskHistoryStore: { atomicUpdatePair, get: vi.fn() },
+				taskHistoryStore: {
+					assertPairOwnership: vi.fn().mockResolvedValue(undefined),
+					atomicUpdatePair,
+					get: vi.fn(),
+				},
 			})
 
 		const providerActive = makeProvider({
@@ -1674,7 +1680,11 @@ describe("History resume delegation - parent metadata transitions", () => {
 			getCurrentTask: vi.fn(() => null),
 			removeClineFromStack: vi.fn(),
 			createTaskWithHistoryItem: vi.fn(),
-			taskHistoryStore: { atomicUpdatePair, get: vi.fn() },
+			taskHistoryStore: {
+				assertPairOwnership: vi.fn().mockResolvedValue(undefined),
+				atomicUpdatePair,
+				get: vi.fn(),
+			},
 			cancelledDelegationChildIds: new Set(["child-guard"]),
 		})
 
@@ -1707,7 +1717,11 @@ describe("History resume delegation - parent metadata transitions", () => {
 				getCurrentTask: vi.fn(() => null),
 				removeClineFromStack: vi.fn(),
 				createTaskWithHistoryItem: vi.fn(),
-				taskHistoryStore: { atomicUpdatePair, get: vi.fn() },
+				taskHistoryStore: {
+					assertPairOwnership: vi.fn().mockResolvedValue(undefined),
+					atomicUpdatePair,
+					get: vi.fn(),
+				},
 			})
 
 		const providerWrongChild = makeProvider({
@@ -1780,6 +1794,7 @@ describe("History resume delegation - parent metadata transitions", () => {
 			["p-webview", parentItem as Partial<HistoryItem>],
 		])
 		const taskHistoryStore = {
+			assertPairOwnership: vi.fn().mockResolvedValue(undefined),
 			atomicUpdatePair: vi.fn(
 				async (
 					_fId: string,
@@ -1921,7 +1936,11 @@ describe("History resume delegation - parent metadata transitions", () => {
 					return []
 				},
 			)
-			const taskHistoryStore = { atomicUpdatePair, get: vi.fn(() => childItem) }
+			const taskHistoryStore = {
+				assertPairOwnership: vi.fn().mockResolvedValue(undefined),
+				atomicUpdatePair,
+				get: vi.fn(() => childItem),
+			}
 
 			const provider = makeProviderStub({
 				contextProxy: { globalStorageUri: { fsPath: "/tmp" } },
@@ -2018,6 +2037,7 @@ describe("History resume delegation - parent metadata transitions", () => {
 				return { historyItem: item }
 			})
 			const taskHistoryStore = {
+				assertPairOwnership: vi.fn().mockResolvedValue(undefined),
 				atomicUpdatePair: vi.fn(
 					async (
 						_firstId: string,

@@ -5119,6 +5119,7 @@ export class ClineProvider
 			// Validate with the shared reducer before writing parent messages. Approval
 			// can outlive a child delegation. The atomic update validates again at commit.
 			completeDelegatedChild(historyItem, childHistory, completionResultSummary)
+			await this.taskHistoryStore.assertPairOwnership(childTaskId, parentTaskId)
 
 			let parentClineMessages: ClineMessage[] = []
 			try {
@@ -5281,8 +5282,8 @@ export class ClineProvider
 				await this.removeClineFromStack()
 			}
 
-			// 3+5) Atomically mark child completed and parent active in one lock acquisition.
-			//      No intermediate state is ever persisted — no sentinel needed.
+			// 3+5) Mark the child completed and the parent active under the store lock.
+			//      Separate file commits allow a recoverable prefix if the second write fails.
 			//      Build the parent update inside the updater from the locked snapshot so
 			//      any concurrent write that landed between step 1 and the lock acquisition
 			//      is preserved rather than silently overwritten.
@@ -5471,6 +5472,8 @@ export class ClineProvider
 				)
 				return false
 			}
+
+			await this.taskHistoryStore.assertPairOwnership(childTaskId, parentTaskId)
 
 			// Close the live child instance (if it's still the open task — the common case,
 			// since an interrupted child is rehydrated onto the stack after cancelTask) BEFORE
