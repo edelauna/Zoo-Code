@@ -18,10 +18,13 @@ import {
 	DeltaRejectedError,
 	mergeHistoryDelta,
 	OwnershipRejectedError,
+	recordEngine,
 } from "./taskStoreConcurrency"
 
 export { assertValidTransition, type HistoryItemStatus } from "./taskLifecycle"
 export { DeltaRejectedError } from "./taskStoreConcurrency"
+
+class DelegationRepairRejectedError extends Error {}
 
 /**
  * Durable intent for the one repair that spans an active delegated child and
@@ -463,7 +466,7 @@ export class TaskHistoryStore {
 			const byId = new Map(Array.from(this.cache.values()).map((i) => [i.id, i]))
 
 			for (const [, item] of byId) {
-				if (item.status !== "delegated") {
+				if (item.status !== "delegated" || recordEngine(item) !== this.writer) {
 					continue
 				}
 
@@ -481,8 +484,12 @@ export class TaskHistoryStore {
 					}
 
 					const child = byId.get(item.awaitingChildId)
+					if (child && recordEngine(child) !== this.writer) continue
 
 					if (!child) {
+						// An unreadable or newly restored child can be absent from the startup cache.
+						// Only a genuinely missing file permits repairing this as an orphan.
+						if (!(await this.isTaskHistoryMissing(item.awaitingChildId))) continue
 						await this.upsertCore(
 							{
 								...item,
@@ -501,7 +508,7 @@ export class TaskHistoryStore {
 						// behind it. Mark it interrupted before releasing the parent's delegation
 						// link so the normal resume/re-delegate flow can take over. This is an
 						// administrative recovery, not a runtime delegation transition.
-						await this.repairActiveDelegation(item, child)
+						if (!(await this.repairActiveDelegation(item, child))) continue
 						console.warn(
 							`[TaskHistoryStore] Reconciled orphaned active child: child ${child.id} → interrupted, task ${item.id} → active`,
 						)
@@ -535,7 +542,7 @@ export class TaskHistoryStore {
 	private getPersistedActiveIds(): ReadonlySet<string> {
 		return new Set(
 			Array.from(this.cache.values())
-				.filter((item) => (item.status ?? "active") === "active")
+				.filter((item) => (item.status ?? "active") === "active" && recordEngine(item) === this.writer)
 				.map((item) => item.id),
 		)
 	}
@@ -567,40 +574,12 @@ export class TaskHistoryStore {
 				return
 			}
 
-			const childAtTarget = child.status === intent.target.childStatus
-			const parentMatchesTargetState =
-				parent.status === intent.target.parentStatus &&
-				parent.awaitingChildId === undefined &&
-				parent.delegatedToId === undefined
-			const childMatchesExpected = this.matchesDelegationRepairChildPreconditions(intent, child)
-			const parentMatchesExpected = this.matchesDelegationRepairParentPreconditions(intent, parent)
-
-			if ((!childAtTarget && !childMatchesExpected) || (!parentMatchesTargetState && !parentMatchesExpected)) {
-				await this.quarantineDelegationRepairIntent(intent, "task state no longer matches its guards")
+			if (recordEngine(child) !== this.writer || recordEngine(parent) !== this.writer) {
+				await this.quarantineDelegationRepairIntent(intent, "task owned by another engine")
 				return
 			}
 
-			const repairedChild = childAtTarget ? child : { ...child, status: intent.target.childStatus }
-			const repairedParent = parentMatchesTargetState
-				? parent
-				: {
-						...parent,
-						status: intent.target.parentStatus,
-						awaitingChildId: undefined,
-						delegatedToId: undefined,
-					}
-
-			if (!childAtTarget) await this.writeTaskFile(repairedChild)
-			if (!parentMatchesTargetState) await this.writeTaskFile(repairedParent)
-
-			this.cache.set(repairedChild.id, repairedChild)
-			this.cache.set(repairedParent.id, repairedParent)
-
-			// The journal is retained until the write-through callback succeeds.
-			if (this.onWrite) {
-				await this.onWrite(this.getAll())
-			}
-			await this.removeDelegationRepairIntent()
+			await this.applyDelegationRepairIntent(intent, child, parent)
 		})
 	}
 
@@ -608,7 +587,10 @@ export class TaskHistoryStore {
 	 * Start and complete a guarded active-child repair while already holding the
 	 * store lock. The intent is durable before either task file is touched.
 	 */
-	private async repairActiveDelegation(parent: HistoryItem, child: HistoryItem): Promise<void> {
+	private async repairActiveDelegation(parent: HistoryItem, child: HistoryItem): Promise<boolean> {
+		const persisted = await Promise.all([this.readTaskFile(parent.id), this.readTaskFile(child.id)])
+		if (persisted.some((record) => !record || recordEngine(record) !== this.writer)) return false
+
 		const intent: DelegationRepairIntent = {
 			version: 1,
 			operationId: crypto.randomUUID(),
@@ -630,32 +612,91 @@ export class TaskHistoryStore {
 		}
 
 		await this.writeDelegationRepairIntent(intent)
-		await this.applyDelegationRepairIntent(intent, child, parent)
+		return this.applyDelegationRepairIntent(intent, child, parent)
 	}
 
 	private async applyDelegationRepairIntent(
 		intent: DelegationRepairIntent,
 		child: HistoryItem,
 		parent: HistoryItem,
-	): Promise<void> {
-		const repairedChild = { ...child, status: intent.target.childStatus }
-		const repairedParent = {
-			...parent,
-			status: intent.target.parentStatus,
-			awaitingChildId: undefined,
-			delegatedToId: undefined,
+	): Promise<boolean> {
+		const parentAtTarget = (record: HistoryItem) =>
+			record.status === intent.target.parentStatus &&
+			record.awaitingChildId === undefined &&
+			record.delegatedToId === undefined
+		const childAtTarget = (record: HistoryItem) => record.status === intent.target.childStatus
+
+		if (
+			(!childAtTarget(child) && !this.matchesDelegationRepairChildPreconditions(intent, child)) ||
+			(!parentAtTarget(parent) && !this.matchesDelegationRepairParentPreconditions(intent, parent))
+		) {
+			await this.quarantineDelegationRepairIntent(intent, "task state no longer matches its guards")
+			return false
 		}
 
-		await this.writeTaskFile(repairedChild)
-		await this.writeTaskFile(repairedParent)
+		try {
+			if (!childAtTarget(child)) {
+				const repairedChild = await this.writeRepairRecord(child, (disk) => {
+					if (childAtTarget(disk)) return disk
+					if (!this.matchesDelegationRepairChildPreconditions(intent, disk)) {
+						throw new DelegationRepairRejectedError("child state no longer matches its guards")
+					}
+					return { ...disk, status: intent.target.childStatus }
+				})
+				this.cache.set(repairedChild.id, repairedChild)
+			}
 
-		this.cache.set(repairedChild.id, repairedChild)
-		this.cache.set(repairedParent.id, repairedParent)
+			if (!parentAtTarget(parent)) {
+				const repairedParent = await this.writeRepairRecord(parent, (disk) => {
+					if (parentAtTarget(disk)) return disk
+					if (!this.matchesDelegationRepairParentPreconditions(intent, disk)) {
+						throw new DelegationRepairRejectedError("parent state no longer matches its guards")
+					}
+					return {
+						...disk,
+						status: intent.target.parentStatus,
+						awaitingChildId: undefined,
+						delegatedToId: undefined,
+					}
+				})
+				this.cache.set(repairedParent.id, repairedParent)
+			}
+		} catch (error) {
+			if (error instanceof OwnershipRejectedError || error instanceof DelegationRepairRejectedError) {
+				await this.quarantineDelegationRepairIntent(
+					intent,
+					error instanceof OwnershipRejectedError ? "task owned by another engine" : error.message,
+				)
+				return false
+			}
+			throw error
+		}
 
 		if (this.onWrite) {
 			await this.onWrite(this.getAll())
 		}
 		await this.removeDelegationRepairIntent()
+		return true
+	}
+
+	private async writeRepairRecord(
+		item: HistoryItem,
+		update: (disk: HistoryItem) => HistoryItem,
+	): Promise<HistoryItem> {
+		let written = item
+		await safeWriteJson(await this.getTaskFilePath(item.id), item, {
+			merge: (existing) => {
+				if (!existing || typeof existing !== "object" || !("id" in existing) || existing.id !== item.id) {
+					throw new DelegationRepairRejectedError("task record no longer exists")
+				}
+				const disk = existing as HistoryItem
+				const owner = recordEngine(disk)
+				if (owner !== this.writer) throw new OwnershipRejectedError(item.id, owner, this.writer)
+				written = update(disk)
+				return written
+			},
+		})
+		return written
 	}
 
 	private matchesDelegationRepairParentPreconditions(intent: DelegationRepairIntent, parent: HistoryItem): boolean {
@@ -886,41 +927,44 @@ export class TaskHistoryStore {
 	/**
 	 * Write a HistoryItem to its per-task `history_item.json` file.
 	 *
-	 * When `delta` is provided, the merge callback applies only the
+	 * The merge callback applies only the
 	 * delta to the current disk state, while keeping an existing engine.
 	 * The creation engine supplies a missing marker only when the file
-	 * is missing under the lock. Without a delta the full item is written
-	 * as-is (used by administrative repair paths that are authoritative).
+	 * is missing under the lock.
 	 */
 	private async writeTaskFile(
 		item: HistoryItem,
-		delta?: Partial<HistoryItem>,
+		delta: Partial<HistoryItem>,
 		creationEngine?: TaskEngine,
 	): Promise<HistoryItem> {
 		const filePath = await this.getTaskFilePath(item.id)
-		if (delta) {
-			let written: HistoryItem = item
-			await safeWriteJson(filePath, item, {
-				merge: (existing) => {
-					if (existing === null && creationEngine === undefined) {
-						const cachedEngine = item.engine === undefined ? "legacy" : item.engine
-						if (cachedEngine !== this.writer) {
-							throw new OwnershipRejectedError(item.id, cachedEngine, this.writer)
-						}
+		let written: HistoryItem = item
+		await safeWriteJson(filePath, item, {
+			merge: (existing) => {
+				if (existing === null && creationEngine === undefined) {
+					const cachedEngine = item.engine === undefined ? "legacy" : item.engine
+					if (cachedEngine !== this.writer) {
+						throw new OwnershipRejectedError(item.id, cachedEngine, this.writer)
 					}
-					// A peer may create the record after this store observes a cache miss.
-					const incoming =
-						existing === null && creationEngine !== undefined && item.engine === undefined
-							? { ...item, engine: creationEngine }
-							: item
-					written = mergeHistoryDelta(existing, incoming, delta, this.writer)
-					return written
-				},
-			})
-			return written
-		} else {
-			await safeWriteJson(filePath, item)
-			return item
+				}
+				// A peer may create the record after this store observes a cache miss.
+				const incoming =
+					existing === null && creationEngine !== undefined && item.engine === undefined
+						? { ...item, engine: creationEngine }
+						: item
+				written = mergeHistoryDelta(existing, incoming, delta, this.writer)
+				return written
+			},
+		})
+		return written
+	}
+
+	private async isTaskHistoryMissing(taskId: string): Promise<boolean> {
+		try {
+			await readFileWithMissingRetry(await this.getTaskFilePath(taskId))
+			return false
+		} catch (error) {
+			return getErrorCode(error) === "ENOENT"
 		}
 	}
 

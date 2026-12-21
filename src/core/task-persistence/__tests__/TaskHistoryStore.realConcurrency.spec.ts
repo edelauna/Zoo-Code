@@ -17,7 +17,7 @@ vi.mock("fs/promises", async () => {
 
 type WriteTaskFile = (
 	item: HistoryItem,
-	delta?: Partial<HistoryItem>,
+	delta: Partial<HistoryItem>,
 	creationEngine?: TaskEngine,
 ) => Promise<HistoryItem>
 
@@ -55,7 +55,7 @@ function synchronizeNextWrites(stores: TaskHistoryStore[], timeoutMs = 2_000): W
 		Reflect.set(
 			store,
 			"writeTaskFile",
-			async (historyItem: HistoryItem, delta?: Partial<HistoryItem>, creationEngine?: TaskEngine) => {
+			async (historyItem: HistoryItem, delta: Partial<HistoryItem>, creationEngine?: TaskEngine) => {
 				arrivals++
 				if (arrivals === stores.length) release()
 				await barrier
