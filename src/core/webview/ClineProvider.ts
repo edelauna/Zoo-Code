@@ -346,6 +346,7 @@ export class ClineProvider
 	public static readonly PENDING_OPERATION_TIMEOUT_MS = 30000 // 30 seconds
 	private providerProfileMutationQueue = Promise.resolve()
 	private historyTaskCreationQueue = Promise.resolve()
+	private taskDeletionQueue = Promise.resolve()
 
 	private runDelegationTransition<T>(parentTaskId: string, fn: () => Promise<T>): Promise<T> {
 		return runDelegationTransition(ClineProvider.delegationTransitionLocks, parentTaskId, fn)
@@ -2867,11 +2868,17 @@ export class ClineProvider
 	// this function deletes a task from task history, and deletes its checkpoints and delete the task folder
 	// If the task has subtasks (childIds), they will also be deleted recursively
 	deleteTaskWithId(id: string, cascadeSubtasks: boolean = true): Promise<boolean> {
-		return ClineProvider.prototype.enqueueHistoryTaskTransition.call<
-			ClineProvider,
-			[() => Promise<boolean>],
-			Promise<boolean>
-		>(this, () => ClineProvider.prototype.deleteTaskWithIdUnlocked.call(this, id, cascadeSubtasks))
+		// This queue only serializes cleanup. Opening a task can wait on a delegation
+		// transition, which can in turn wait for history restoration.
+		const previous = this.taskDeletionQueue ?? Promise.resolve()
+		const run = previous.then(() =>
+			ClineProvider.prototype.deleteTaskWithIdUnlocked.call(this, id, cascadeSubtasks),
+		)
+		this.taskDeletionQueue = run.then(
+			() => {},
+			() => {},
+		)
+		return run
 	}
 
 	private async deleteTaskWithIdUnlocked(id: string, cascadeSubtasks: boolean): Promise<boolean> {

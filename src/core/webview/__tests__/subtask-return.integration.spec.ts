@@ -191,9 +191,33 @@ describe("subtask return production contract (#2677)", () => {
 		"handles both selected tasks without recreating directories: %s",
 		async (order) => {
 			if (order === "overlapping requests") {
-				await expect(
-					Promise.all([provider.deleteTaskWithId("parent"), provider.deleteTaskWithId(child.taskId)]),
-				).resolves.toEqual([true, true])
+				let releaseCleanup!: () => void
+				let historyDeleted!: () => void
+				const cleanupMayStart = new Promise<void>((resolve) => {
+					releaseCleanup = resolve
+				})
+				const parentHistoryDeleted = new Promise<void>((resolve) => {
+					historyDeleted = resolve
+				})
+				const store = provider.taskHistoryStore
+				const deleteMany = store.deleteMany.bind(store)
+				vi.spyOn(store, "deleteMany").mockImplementationOnce(async (...args) => {
+					const result = await deleteMany(...args)
+					historyDeleted()
+					await cleanupMayStart
+					return result
+				})
+				const deleteSingle = vi.spyOn(store, "delete")
+				const parentDeletion = provider.deleteTaskWithId("parent")
+				await parentHistoryDeleted
+				const childDeletion = provider.deleteTaskWithId(child.taskId)
+				try {
+					await new Promise<void>((resolve) => setImmediate(resolve))
+					expect(deleteSingle).not.toHaveBeenCalled()
+				} finally {
+					releaseCleanup()
+				}
+				await expect(Promise.all([parentDeletion, childDeletion])).resolves.toEqual([true, true])
 			} else {
 				const first = order === "parent first" ? "parent" : child.taskId
 				const second = first === "parent" ? child.taskId : "parent"
