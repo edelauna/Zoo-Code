@@ -165,6 +165,7 @@ import {
 	parentStillAwaitsChild,
 } from "../task-persistence"
 import { readTaskMessages } from "../task-persistence/taskMessages"
+import { OwnershipRejectedError, recordEngine, recordOrigin } from "../task-persistence/taskStoreConcurrency"
 import { readFileWithMissingRetry } from "../task-persistence/readFileWithMissingRetry"
 import { TaskTitleService } from "../task-title/TaskTitleService"
 import { getNonce } from "./getNonce"
@@ -4329,6 +4330,7 @@ export class ClineProvider
 		parentTask?: Task,
 		options: CreateTaskOptions & {
 			handoffExecutionContext?: DelegatedChildContext
+			parentHistoryIdentity?: Pick<HistoryItem, "origin" | "kind">
 			segments?: MentionSegment[]
 		} = {},
 		configuration: RooCodeSettings = {},
@@ -4797,7 +4799,13 @@ export class ClineProvider
 		// waited on the shared lock. Refresh before mutating either task stack.
 		await this.taskHistoryStore.invalidate(parentTaskId)
 		const authoritativeParent = this.taskHistoryStore.get(parentTaskId)
-		if (authoritativeParent?.status === "delegated") {
+		if (!authoritativeParent || authoritativeParent.id !== parentTaskId) {
+			throw new Error(`[delegateParentAndOpenChild] Parent ${parentTaskId} missing from history`)
+		}
+		const parentOwner = recordEngine(authoritativeParent)
+		if (parentOwner !== "legacy") throw new OwnershipRejectedError(parentTaskId, parentOwner, "legacy")
+
+		if (authoritativeParent.status === "delegated") {
 			const awaitedChildId = authoritativeParent.awaitingChildId
 			if (!awaitedChildId) throw new Error("Cannot re-delegate a parent with no awaited child")
 			await this.taskHistoryStore.invalidate(awaitedChildId)
@@ -4914,6 +4922,7 @@ export class ClineProvider
 			initialTodos,
 			initialStatus: "active",
 			startTask: false,
+			parentHistoryIdentity: { origin: recordOrigin(authoritativeParent), kind: authoritativeParent.kind },
 			handoffExecutionContext,
 		})
 

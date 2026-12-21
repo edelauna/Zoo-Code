@@ -7,6 +7,24 @@ import { taskMetadata } from "../taskMetadata"
 vi.mock("get-folder-size", () => ({ default: { loose: vi.fn().mockResolvedValue(0) } }))
 vi.mock("../../../utils/storage", () => ({ getTaskDirectoryPath: vi.fn().mockResolvedValue("/metadata-test") }))
 
+it.each([{}, { origin: "acp" }, { origin: "ide", kind: "vscode-top-level" }] as const)(
+	"serializes only supplied task identity fields: %o",
+	async (identity) => {
+		const { historyItem } = await taskMetadata({
+			messages: [],
+			taskId: "identity",
+			taskNumber: 1,
+			globalStoragePath: "/storage",
+			workspace: "/workspace",
+			...identity,
+		})
+		for (const key of ["origin", "kind"] as const) {
+			expect(Object.hasOwn(historyItem, key)).toBe(Object.hasOwn(identity, key))
+		}
+		expect(historyItem).toMatchObject(identity)
+	},
+)
+
 it("computes metrics without reading or joining command output bodies", async () => {
 	let bodyReads = 0
 	const messages: ClineMessage[] = [

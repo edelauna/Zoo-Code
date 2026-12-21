@@ -28,7 +28,7 @@ import { setAbortLatch } from "../../../test-utils/run-state"
 import { ToolRouter } from "../../../services/tools/ToolRouter"
 import { summarizeConversation } from "../../condense"
 import type { ApiMessage } from "../../task-persistence/apiMessages"
-import { computeHistoryDelta, mergeHistoryDelta } from "../../task-persistence/taskStoreConcurrency"
+import { computeHistoryDelta, mergeHistoryDelta, recordOrigin } from "../../task-persistence/taskStoreConcurrency"
 
 const limits = (initialK: number) => ({ initialK, searchTurns: DEFAULT_MCP_DYNAMIC_LOAD_SEARCH_TURNS })
 
@@ -1656,6 +1656,62 @@ describe("Task persistence", () => {
 	// ── saveClineMessages ────────────────────────────────────────────────
 
 	describe("saveClineMessages", () => {
+		const savedHistory: HistoryItem = {
+			id: "saved-task",
+			number: 1,
+			ts: 1,
+			task: "Saved",
+			tokensIn: 0,
+			tokensOut: 0,
+			totalCost: 0,
+		}
+
+		it.each([
+			{ scenario: "top-level", options: {}, origin: "ide", kind: "vscode-top-level" },
+			{
+				scenario: "delegated",
+				options: { parentHistoryIdentity: { origin: "acp", kind: "vscode-top-level" } },
+				origin: "acp",
+				kind: "vscode-top-level",
+			},
+			{ scenario: "unmarked parent", options: { parentHistoryIdentity: {} }, origin: "ide", kind: undefined },
+			{
+				scenario: "resumed",
+				options: { historyItem: { ...savedHistory, origin: "acp", kind: "vscode-top-level" } },
+				origin: "acp",
+				kind: "vscode-top-level",
+			},
+			{ scenario: "old resumed", options: { historyItem: savedHistory }, origin: undefined, kind: undefined },
+		] as const)("persists identity for a $scenario task", async ({ options, origin, kind }) => {
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				startTask: false,
+				...options,
+			})
+			await expect(task["saveClineMessages"]()).resolves.toBe(true)
+			expect(requireLastMetadata()).toMatchObject({ origin, kind })
+		})
+
+		it.each([{}, { origin: "ide" }, { origin: "acp" }] as const)("reads the stored origin from %o", (record) => {
+			const expected = "origin" in record ? record.origin : "ide"
+			expect(recordOrigin(record)).toBe(expected)
+		})
+
+		it.each([{ origin: "acp" }, { kind: undefined }] as const)(
+			"rejects a mutation to task identity: %o",
+			(delta) => {
+				const disk: HistoryItem = { ...savedHistory, origin: "ide", kind: "vscode-top-level" }
+				expect(() => mergeHistoryDelta(disk, { ...disk, ...delta }, delta, "legacy")).toThrow("after creation")
+			},
+		)
+
+		it("keeps an already committed unmarked history out of new-task routing", () => {
+			const incoming: HistoryItem = { ...savedHistory, origin: "ide", kind: "vscode-top-level" }
+			const delta = computeHistoryDelta(savedHistory, incoming)
+			expect(() => mergeHistoryDelta(savedHistory, incoming, delta, "legacy")).toThrow("after creation")
+		})
+
 		it("returns true on success", async () => {
 			mockSaveTaskMessages.mockResolvedValueOnce([])
 

@@ -268,6 +268,7 @@ export interface TaskOptions extends CreateTaskOptions {
 	segments?: MentionSegment[]
 	images?: string[]
 	historyItem?: HistoryItem
+	parentHistoryIdentity?: Pick<HistoryItem, "origin" | "kind">
 	experiments?: Record<string, boolean>
 	startTask?: boolean
 	rootTask?: Task
@@ -302,6 +303,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	readonly taskId: string
 	readonly rootTaskId?: string
 	readonly parentTaskId?: string
+	readonly origin?: HistoryItem["origin"]
+	readonly kind?: HistoryItem["kind"]
 	childTaskId?: string
 	pendingNewTaskToolCallId?: string
 
@@ -752,6 +755,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		task,
 		images,
 		historyItem,
+		parentHistoryIdentity,
 		experiments: _experimentsConfig,
 		startTask = true,
 		rootTask,
@@ -842,6 +846,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		this.checkpointTimeout = checkpointTimeout
 
 		this.parentTask = parentTask
+		const parentIdentity = parentHistoryIdentity ?? parentTask
+		this.origin = historyItem ? historyItem.origin : (parentIdentity?.origin ?? "ide")
+		this.kind = historyItem ? historyItem.kind : parentIdentity ? parentIdentity.kind : "vscode-top-level"
 		this.taskNumber = taskNumber
 		this.initialStatus = initialStatus ?? historyItem?.status
 		this.pendingAction = historyItem?.pendingAction
@@ -1905,6 +1912,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				taskId: this.taskId,
 				rootTaskId: this.rootTaskId,
 				parentTaskId: this.parentTaskId,
+				origin: this.origin,
+				kind: this.kind,
 				taskNumber: this.taskNumber,
 				messages: this.clineMessages,
 				globalStoragePath: this.globalStoragePath,
