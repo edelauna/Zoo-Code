@@ -2913,7 +2913,7 @@ export class ClineProvider
 				const newCurrent = this.getCurrentTask()
 				if (newCurrent === current) {
 					if (owned.every(Boolean)) await this.removeClineFromStack()
-				} else if (isInDeleteScope(newCurrent)) {
+				} else if (this.taskRegistry.getById(current.taskId) === current || isInDeleteScope(newCurrent)) {
 					throw new Error(`Current task changed while checking ownership for ${id}. Retry deletion.`)
 				}
 			}

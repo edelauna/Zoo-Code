@@ -252,12 +252,16 @@ describe("subtask return production contract (#2677)", () => {
 		},
 	)
 
-	it.each(["closed", "changed within cascade"] as const)(
+	it.each(["closed", "changed within cascade", "moved out of focus without closing"] as const)(
 		"handles the current task becoming %s before a cascade delete",
 		async (change) => {
-			const newCurrent = change === "closed" ? undefined : ({ taskId: "parent" } as Task)
+			const newCurrent =
+				change === "closed"
+					? undefined
+					: ({ taskId: change === "changed within cascade" ? "parent" : "other" } as Task)
 			const currentTask = vi.spyOn(provider, "getCurrentTask").mockReturnValue(child)
 			vi.spyOn(provider.taskHistoryStore, "canDeleteTask").mockImplementation(async () => {
+				if (change === "closed") provider["taskRegistry"].remove(child.taskId)
 				currentTask.mockReturnValue(newCurrent)
 				return true
 			})
@@ -266,6 +270,7 @@ describe("subtask return production contract (#2677)", () => {
 			if (change === "closed") {
 				await expect(provider.deleteTaskWithId("parent")).resolves.toBeUndefined()
 				expect(removeHistory).toHaveBeenCalledOnce()
+				await expect(fs.access(path.join(storage, "tasks", "child"))).rejects.toMatchObject({ code: "ENOENT" })
 			} else {
 				await expect(provider.deleteTaskWithId("parent")).rejects.toThrow("Retry deletion")
 				expect(removeHistory).not.toHaveBeenCalled()
