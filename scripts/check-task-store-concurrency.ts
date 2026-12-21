@@ -449,6 +449,16 @@ function nextSteps(state: ModelState, scenario: Scenario): TraceStep[] {
 							delete next.hostMutexes[spec.host]
 							return
 						}
+						if (
+							spec.kind === "delete" &&
+							persisted &&
+							(persisted.engine ?? "legacy") !== (spec.writer ?? "legacy")
+						) {
+							target.phase = "skipped"
+							delete next.locks[targetWrite.taskId]
+							delete next.hostMutexes[spec.host]
+							return
+						}
 						try {
 							target.candidate = mergeHistoryDelta(
 								next.disk[targetWrite.taskId],
@@ -791,6 +801,12 @@ const foreignWriter = { ...operationSpecs["metadata-b"], writer: "kernel" } as c
 const legacyOwnedParent = { parent: item("parent", { engine: "legacy" }) }
 
 const scenarios: Scenario[] = [
+	{
+		name: "delete skips a foreign task",
+		initialRecords: { parent: item("parent", { engine: "kernel" }) },
+		operations: [operationSpecs["delete-a"]],
+		check: (state) => (state.disk.parent ? [] : ["foreign record was deleted"]),
+	},
 	{
 		name: "foreign engine write rejection",
 		initialRecords: legacyOwnedParent,

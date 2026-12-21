@@ -184,6 +184,20 @@ describe("subtask return production contract (#2677)", () => {
 		expect(persisted).toMatchObject({ engine: "legacy" })
 	})
 
+	it("leaves a foreign child's files intact during cascade deletion", async () => {
+		vi.spyOn(provider, "getCurrentTask").mockReturnValue(undefined)
+		const old = savedCompletion(storage)
+		const childDir = path.join(storage, "tasks", "child")
+		const childFile = path.join(childDir, GlobalFileNames.historyItem)
+		const persisted = JSON.stringify({ ...old.child, engine: "kernel" })
+		await fs.writeFile(childFile, persisted)
+
+		await provider.deleteTaskWithId("parent")
+
+		expect(await fs.readFile(childFile, "utf8")).toBe(persisted)
+		await expect(fs.access(path.join(storage, "tasks", "parent"))).rejects.toMatchObject({ code: "ENOENT" })
+	})
+
 	it("does not publish an isolated completed status while the parent still awaits this child", async () => {
 		const completed = vi.fn()
 		provider.on(RooCodeEventName.TaskCompleted, completed)

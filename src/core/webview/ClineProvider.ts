@@ -2902,12 +2902,7 @@ export class ClineProvider
 				}
 			}
 
-			for (const taskId of allIdsToDelete) {
-				this.taskTitleService.cancel(taskId, "deleted")
-			}
-
-			// Delete all tasks from state in one batch
-			await this.taskHistoryStore.deleteMany(allIdsToDelete)
+			const rejected = new Set(await this.taskHistoryStore.deleteMany(allIdsToDelete))
 			this.recentTasksCache = undefined
 
 			// Delete associated shadow repositories or branches and task directories
@@ -2917,6 +2912,8 @@ export class ClineProvider
 			const globalStoragePath = this.contextProxy.globalStorageUri.fsPath
 
 			for (const taskId of allIdsToDelete) {
+				if (rejected.has(taskId)) continue
+				this.taskTitleService.cancel(taskId, "deleted")
 				try {
 					await ShadowCheckpointService.deleteTask({ taskId, globalStorageDir, workspaceDir })
 				} catch (error) {
@@ -2949,8 +2946,7 @@ export class ClineProvider
 	}
 
 	async deleteTaskFromState(id: string) {
-		this.taskTitleService.cancel(id, "deleted")
-		await this.taskHistoryStore.delete(id)
+		if (await this.taskHistoryStore.delete(id)) this.taskTitleService.cancel(id, "deleted")
 		this.recentTasksCache = undefined
 
 		await this.postStateToWebview()

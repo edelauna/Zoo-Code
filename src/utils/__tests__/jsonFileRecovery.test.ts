@@ -143,6 +143,15 @@ describe("reader recovery", () => {
 		await expect(deleteJsonFile(target)).resolves.toBeUndefined()
 	})
 
+	it("checks a guarded delete against a recovered backup before unlinking it", async () => {
+		const predicate = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true)
+		await expect(deleteJsonFile(target, predicate)).resolves.toBe(false)
+		expect(predicate).toHaveBeenCalledWith({ committed: true })
+		await expect(fs.access(target)).resolves.toBeUndefined()
+		await expect(deleteJsonFile(target, predicate)).resolves.toBe(true)
+		await expect(fs.access(target)).rejects.toMatchObject({ code: "ENOENT" })
+	})
+
 	it("preserves the canonical file when deleting a backup fails", async () => {
 		await fs.writeFile(target, "committed")
 		const error = Object.assign(new Error("unlink failed"), { code: "EACCES" })
