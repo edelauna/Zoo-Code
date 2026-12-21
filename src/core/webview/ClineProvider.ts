@@ -808,7 +808,7 @@ export class ClineProvider
 		removeTaskEventListeners(this.taskEventListeners, task)
 
 		try {
-			await task.dispose()
+			await task.dispose({ preserveCommandOutput: error instanceof OwnershipRejectedError })
 		} catch (error) {
 			this.log(
 				`[cleanupFailedHistoryTask] dispose() failed for ${task.taskId}.${task.instanceId}: ${error instanceof Error ? error.message : String(error)}`,
@@ -1657,6 +1657,7 @@ export class ClineProvider
 
 		const { apiConfiguration, enableCheckpoints, checkpointTimeout, experiments, diffFuzzyThreshold } =
 			await this.getState()
+		// Profile restoration awaits additional I/O before the task can be installed.
 		await this.taskHistoryStore.assertTaskOwnership(historyItem.id)
 		const task = new Task({
 			provider: this,
@@ -5375,7 +5376,7 @@ export class ClineProvider
 						parentInstance.abort ||
 						parentInstance.abandoned ||
 						currentTask !== parentInstance ||
-						persistedParent?.status !== "active" ||
+						persistedParent.status !== "active" ||
 						persistedParent.completedByChildId !== childTaskId ||
 						persistedParent.awaitingChildId !== undefined ||
 						persistedParent.delegatedToId !== undefined

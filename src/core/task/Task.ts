@@ -3756,16 +3756,16 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		}
 	}
 
-	public dispose(): Promise<void> {
+	public dispose({ preserveCommandOutput = false }: { preserveCommandOutput?: boolean } = {}): Promise<void> {
 		if (this.disposalPromise) {
 			return this.disposalPromise
 		}
 
-		this.disposalPromise = this.disposeOnce()
+		this.disposalPromise = this.disposeOnce(preserveCommandOutput)
 		return this.disposalPromise
 	}
 
-	private async disposeOnce(): Promise<void> {
+	private async disposeOnce(preserveCommandOutput: boolean): Promise<void> {
 		console.log(`[Task#dispose] disposing task ${this.taskId}.${this.instanceId}`)
 		this.cancelAssistantMessagePersistence()
 		this.cancelPendingPartialMessageUpdate()
@@ -3841,14 +3841,11 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		}
 
 		// Cleanup command output artifacts
-		const pendingCleanup = getTaskDirectoryPath(this.globalStoragePath, this.taskId)
-			.then((taskDir) => {
-				const outputDir = path.join(taskDir, "command-output")
-				return OutputInterceptor.cleanup(outputDir)
-			})
-			.catch((error) => {
-				console.error("Error cleaning up command output artifacts:", error)
-			})
+		const pendingCleanup = preserveCommandOutput
+			? undefined
+			: getTaskDirectoryPath(this.globalStoragePath, this.taskId)
+					.then((taskDir) => OutputInterceptor.cleanup(path.join(taskDir, "command-output")))
+					.catch((error) => console.error("Error cleaning up command output artifacts:", error))
 
 		try {
 			if (this.rooIgnoreController) {

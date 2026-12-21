@@ -78,6 +78,7 @@ function createFixture() {
 		pendingEditOperations: store,
 		taskRegistry: { current: task as Pick<Task, "taskId" | "abortTask"> | undefined, replace: vi.fn() },
 		taskEventListeners: new Map<Task, Array<() => void>>(),
+		taskHistoryStore: { assertTaskOwnership: vi.fn().mockResolvedValue(historyItem) },
 		performPreparationTasks: vi.fn<(task: Task) => Promise<void>>(),
 		log: vi.fn<(message: string) => void>(),
 		getCurrentTask: vi.fn<ClineProvider["getCurrentTask"]>(() => task),
