@@ -381,7 +381,7 @@ describe("TaskHistoryStore real cross-host locking", () => {
 				return disk
 			}
 
-			await expect(store.setAutoTitleIfAbsent(task.id, "Generated")).resolves.toMatchObject({ applied: false })
+			await expect(store.setAutoTitleIfAbsent(task.id, "Generated")).resolves.toEqual({ applied: false })
 			expect(await fs.readFile(file, "utf8")).toBe(foreign)
 			expect(store.get(task.id)?.engine).toBe("legacy")
 		} finally {

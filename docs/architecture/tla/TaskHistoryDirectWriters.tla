@@ -5,6 +5,7 @@
    Invariant: only the current owner changes an existing record.
    Expected: removing the locked guard admits a foreign write.
    Cost: two engines, two operation kinds and one write attempt.
+   Title checks the first observation. Settlement goes directly to the locked check.
    Migration preserves existing records and is covered by separate tests.
    Findings: both negative modes let a foreign writer mutate the record.
    Review ratchet: covered 0, added 1, gap 0. *)
@@ -21,7 +22,7 @@ Transfer ==
     /\ UNCHANGED <<observed, writer, op, decided, committed>>
 TryCommit ==
     /\ ~decided
-    /\ op = "settle" \/ observed = writer
+    /\ (op = "settle" \/ observed = writer)
     /\ committed' = (IF Mode = "NoGuard" THEN TRUE
                       ELSE IF Mode = "CacheOnly" THEN observed = writer
                       ELSE owner = writer)

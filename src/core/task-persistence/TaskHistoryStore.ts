@@ -1115,7 +1115,8 @@ export class TaskHistoryStore {
 	private settleSkippedAutoTitle(taskId: string, disk: AutoTitleDiskRead): { applied: false; item?: HistoryItem } {
 		switch (disk.kind) {
 			case "found":
-				if (recordEngine(disk.item) === this.writer) this.cacheAutoTitle(disk.item)
+				if (recordEngine(disk.item) !== this.writer) return { applied: false }
+				this.cacheAutoTitle(disk.item)
 				return { applied: false, item: disk.item }
 			case "missing":
 				this.cache.delete(taskId)
