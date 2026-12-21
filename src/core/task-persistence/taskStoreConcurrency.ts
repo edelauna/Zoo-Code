@@ -67,6 +67,8 @@ export function mergeHistoryDelta(
 	if (diskEngine !== writer || (Object.hasOwn(delta, "engine") && delta.engine !== disk.engine)) {
 		throw new OwnershipRejectedError(disk.id, diskEngine, writer)
 	}
+	// The first committed record fixes identity, including historical absence.
+	// A later save cannot silently move that task to a new routing class.
 	for (const field of ["origin", "kind"] as const) {
 		if (Object.hasOwn(delta, field) && delta[field] !== disk[field]) {
 			throw new Error(`Cannot change task ${disk.id} ${field} after creation`)

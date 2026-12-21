@@ -1706,6 +1706,12 @@ describe("Task persistence", () => {
 			},
 		)
 
+		it("keeps an already committed unmarked history out of new-task routing", () => {
+			const incoming: HistoryItem = { ...savedHistory, origin: "ide", kind: "vscode-top-level" }
+			const delta = computeHistoryDelta(savedHistory, incoming)
+			expect(() => mergeHistoryDelta(savedHistory, incoming, delta, "legacy")).toThrow("after creation")
+		})
+
 		it("returns true on success", async () => {
 			mockSaveTaskMessages.mockResolvedValueOnce([])
 

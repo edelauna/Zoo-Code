@@ -201,27 +201,32 @@ describe("subtask return production contract (#2677)", () => {
 		})
 	})
 
-	it("rejects delegation from a foreign parent before creating a child", async () => {
-		const parentRecord = provider.taskHistoryStore.get(child.taskId)!
-		const file = path.join(storage, "tasks", child.taskId, GlobalFileNames.historyItem)
-		const foreignRecord = JSON.stringify({ ...parentRecord, engine: "kernel", origin: "acp" })
-		await fs.writeFile(file, foreignRecord)
-		const createTask = vi.spyOn(provider, "createTask")
-		const taskDirs = (await fs.readdir(path.join(storage, "tasks"))).sort()
+	it.each(["foreign", "missing"] as const)(
+		"rejects delegation from a %s parent before creating a child",
+		async (parentState) => {
+			const parentRecord = provider.taskHistoryStore.get(child.taskId)!
+			const file = path.join(storage, "tasks", child.taskId, GlobalFileNames.historyItem)
+			const foreignRecord = JSON.stringify({ ...parentRecord, engine: "kernel", origin: "acp" })
+			if (parentState === "foreign") await fs.writeFile(file, foreignRecord)
+			else await fs.unlink(file)
+			const createTask = vi.spyOn(provider, "createTask")
+			const taskDirs = (await fs.readdir(path.join(storage, "tasks"))).sort()
 
-		await expect(
-			provider.delegateParentAndOpenChild({
-				parentTaskId: child.taskId,
-				message: "Do not create",
-				initialTodos: [],
-				mode: "code",
-			}),
-		).rejects.toThrow("rejected a write")
+			await expect(
+				provider.delegateParentAndOpenChild({
+					parentTaskId: child.taskId,
+					message: "Do not create",
+					initialTodos: [],
+					mode: "code",
+				}),
+			).rejects.toThrow(parentState === "foreign" ? "rejected a write" : "missing from history")
 
-		expect(createTask).not.toHaveBeenCalled()
-		expect((await fs.readdir(path.join(storage, "tasks"))).sort()).toEqual(taskDirs)
-		expect(await fs.readFile(file, "utf8")).toBe(foreignRecord)
-	})
+			expect(createTask).not.toHaveBeenCalled()
+			expect((await fs.readdir(path.join(storage, "tasks"))).sort()).toEqual(taskDirs)
+			if (parentState === "foreign") expect(await fs.readFile(file, "utf8")).toBe(foreignRecord)
+			else await expect(fs.access(file)).rejects.toMatchObject({ code: "ENOENT" })
+		},
+	)
 
 	it("writes the legacy engine through the provider's store", async () => {
 		const file = path.join(storage, "tasks", "parent", GlobalFileNames.historyItem)
