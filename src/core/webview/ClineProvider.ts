@@ -165,6 +165,7 @@ import {
 	parentStillAwaitsChild,
 } from "../task-persistence"
 import { readTaskMessages } from "../task-persistence/taskMessages"
+import { OwnershipRejectedError } from "../task-persistence/taskStoreConcurrency"
 import { readFileWithMissingRetry } from "../task-persistence/readFileWithMissingRetry"
 import { TaskTitleService } from "../task-title/TaskTitleService"
 import { getNonce } from "./getNonce"
@@ -793,7 +794,7 @@ export class ClineProvider
 	}
 
 	private async cleanupFailedHistoryTask(task: Task, error: unknown): Promise<void> {
-		if (!(error instanceof PendingActionSettlementError)) {
+		if (!(error instanceof PendingActionSettlementError || error instanceof OwnershipRejectedError)) {
 			return
 		}
 
@@ -807,7 +808,7 @@ export class ClineProvider
 		removeTaskEventListeners(this.taskEventListeners, task)
 
 		try {
-			await task.dispose()
+			await task.dispose({ preserveCommandOutput: error instanceof OwnershipRejectedError })
 		} catch (error) {
 			this.log(
 				`[cleanupFailedHistoryTask] dispose() failed for ${task.taskId}.${task.instanceId}: ${error instanceof Error ? error.message : String(error)}`,
@@ -1547,6 +1548,8 @@ export class ClineProvider
 		historyItem: HistoryItem & { rootTask?: Task; parentTask?: Task },
 		options?: { startTask?: boolean },
 	): Promise<Task> {
+		await this.taskHistoryStore.assertTaskOwnership(historyItem.id)
+
 		// Check if we're rehydrating the current task to avoid flicker
 		const currentTask = this.getCurrentTask()
 		const isRehydratingCurrentTask = currentTask && currentTask.taskId === historyItem.id
@@ -1654,6 +1657,8 @@ export class ClineProvider
 
 		const { apiConfiguration, enableCheckpoints, checkpointTimeout, experiments, diffFuzzyThreshold } =
 			await this.getState()
+		// Profile restoration awaits additional I/O before the task can be installed.
+		await this.taskHistoryStore.assertTaskOwnership(historyItem.id)
 		const task = new Task({
 			provider: this,
 			apiConfiguration,
@@ -1675,6 +1680,10 @@ export class ClineProvider
 			diffFuzzyThreshold,
 		})
 
+		const resumeOwnedTask = async () => {
+			await this.taskHistoryStore.assertTaskOwnership(task.taskId)
+			await task.run()
+		}
 		if (isRehydratingCurrentTask) {
 			// Replace the current task in-place to avoid UI flicker
 			const oldTask = this.taskRegistry.current
@@ -1712,7 +1721,7 @@ export class ClineProvider
 			)
 
 			if (options?.startTask !== false) {
-				scheduleTask(this.taskScheduler, task, "createTaskWithHistoryItem", undefined, (error) =>
+				scheduleTask(this.taskScheduler, task, "createTaskWithHistoryItem", resumeOwnedTask, (error) =>
 					this.cleanupFailedHistoryTask(task, error),
 				)
 			}
@@ -1724,7 +1733,7 @@ export class ClineProvider
 			)
 
 			if (options?.startTask !== false) {
-				scheduleTask(this.taskScheduler, task, "createTaskWithHistoryItem", undefined, (error) =>
+				scheduleTask(this.taskScheduler, task, "createTaskWithHistoryItem", resumeOwnedTask, (error) =>
 					this.cleanupFailedHistoryTask(task, error),
 				)
 			}
@@ -1750,7 +1759,9 @@ export class ClineProvider
 						return { messageIndex, apiConversationHistoryIndex }
 					})()
 
-					if (messageIndex !== -1) {
+					if (messageIndex !== -1 && !task.abort && !task.abandoned) {
+						await this.taskHistoryStore.assertTaskOwnership(task.taskId)
+						if (task.abort || task.abandoned) return
 						// Remove the target message and all subsequent messages
 						await task.overwriteClineMessages(task.clineMessages.slice(0, messageIndex))
 
@@ -2754,6 +2765,8 @@ export class ClineProvider
 				// Non-current task.
 				const { historyItem } = await this.getTaskWithId(id)
 				await this.createTaskWithHistoryItem(historyItem) // Clears existing task.
+			} else {
+				await this.taskHistoryStore.assertTaskOwnership(id)
 			}
 
 			await this.postMessageToWebview({ type: "action", action: "chatButtonClicked" })
@@ -5358,15 +5371,14 @@ export class ClineProvider
 				const continuation = this.runDelegationTransition(parentTaskId, async () => {
 					await continuationAdmitted
 					if (!schedulerAdmitted) return {}
-					await this.taskHistoryStore.invalidate(parentTaskId)
-					const persistedParent = this.taskHistoryStore.get(parentTaskId)
+					const persistedParent = await this.taskHistoryStore.assertTaskOwnership(parentTaskId)
 					const currentTask = this.getCurrentTask()
 					if (
 						this.cancelledDelegationChildIds.has(childTaskId) ||
 						parentInstance.abort ||
 						parentInstance.abandoned ||
 						currentTask !== parentInstance ||
-						persistedParent?.status !== "active" ||
+						persistedParent.status !== "active" ||
 						persistedParent.completedByChildId !== childTaskId ||
 						persistedParent.awaitingChildId !== undefined ||
 						persistedParent.delegatedToId !== undefined
@@ -5401,8 +5413,11 @@ export class ClineProvider
 							throw error
 						}
 					})
-					.then(admitContinuation, (error) => {
+					.then(admitContinuation, async (error) => {
 						admitContinuation()
+						if (error instanceof OwnershipRejectedError) {
+							await this.cleanupFailedHistoryTask(parentInstance, error)
+						}
 						console.error(
 							`[${ClineProvider.prototype.reopenParentFromDelegation.name}] taskScheduler.schedule failed:`,
 							error,

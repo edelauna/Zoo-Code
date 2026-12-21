@@ -101,6 +101,39 @@ function createAction(actionId: string, message: string) {
 }
 
 describe("TaskHistoryStore real cross-host locking", () => {
+	it.each([
+		{ state: "legacy without marker", engine: undefined, accepted: true },
+		{ state: "matching owner", engine: "legacy", accepted: true },
+		{ state: "foreign owner", engine: "kernel", accepted: false },
+		{ state: "missing file", engine: undefined, accepted: false },
+		{ state: "mismatched ID", engine: "legacy", accepted: false },
+		{ state: "malformed file", engine: undefined, accepted: false },
+	] as const)("checks disk ownership for $state", async ({ state, engine, accepted }) => {
+		const storagePath = await fs.mkdtemp(path.join(os.tmpdir(), "task-history-admission-"))
+		const store = new TaskHistoryStore(storagePath, { writer: "legacy" })
+		try {
+			const record = { ...item("admission"), ...(engine && { engine }) }
+			const dir = path.join(storagePath, "tasks", record.id)
+			await fs.mkdir(dir, { recursive: true })
+			const file = path.join(dir, "history_item.json")
+			const bytes =
+				state === "malformed file"
+					? "{"
+					: JSON.stringify(state === "mismatched ID" ? { ...record, id: "other" } : record)
+			if (state !== "missing file") await fs.writeFile(file, bytes)
+
+			const ownership = store.assertTaskOwnership(record.id)
+			if (accepted) await expect(ownership).resolves.toEqual(record)
+			else await expect(ownership).rejects.toBeInstanceOf(OwnershipRejectedError)
+
+			if (state === "missing file") await expect(fs.access(file)).rejects.toMatchObject({ code: "ENOENT" })
+			else expect(await fs.readFile(file, "utf8")).toBe(bytes)
+		} finally {
+			store.dispose()
+			await fs.rm(storagePath, { recursive: true, force: true })
+		}
+	})
+
 	it.each(["legacy", "kernel"] as const)("keeps the %s stamp after creation and updates", async (writer) => {
 		const storagePath = await fs.mkdtemp(path.join(os.tmpdir(), "task-history-writer-"))
 		const store = new TaskHistoryStore(storagePath, { writer })

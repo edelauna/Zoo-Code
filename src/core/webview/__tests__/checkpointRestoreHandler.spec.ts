@@ -78,6 +78,7 @@ function createFixture() {
 		pendingEditOperations: store,
 		taskRegistry: { current: task as Pick<Task, "taskId" | "abortTask"> | undefined, replace: vi.fn() },
 		taskEventListeners: new Map<Task, Array<() => void>>(),
+		taskHistoryStore: { assertTaskOwnership: vi.fn().mockResolvedValue(historyItem) },
 		performPreparationTasks: vi.fn<(task: Task) => Promise<void>>(),
 		log: vi.fn<(message: string) => void>(),
 		getCurrentTask: vi.fn<ClineProvider["getCurrentTask"]>(() => task),
@@ -393,20 +394,42 @@ describe("checkpointRestoreHandler", () => {
 		expect(saveTaskMessages).not.toHaveBeenCalled()
 	})
 
-	it("applies a successful pending edit through the same real provider rehydration path", async () => {
-		vi.useFakeTimers()
-		await handleCheckpointRestoreOperation({
-			...fixture.config,
-			operation: "edit",
-			editData: { editedContent: "Accepted edit", images: [], apiConversationHistoryIndex: 0 },
-		})
-		await ClineProvider.prototype.createTaskWithHistoryItem.call(fixture.provider, fixture.historyItem, {
-			startTask: false,
-		})
-		await vi.advanceTimersByTimeAsync(100)
-		expect(fixture.taskDouble.overwriteClineMessages).toHaveBeenCalledWith(fixture.task.clineMessages.slice(0, 1))
-		expect(fixture.taskDouble.overwriteApiConversationHistory).toHaveBeenCalledWith([])
-		expect(fixture.taskDouble.handleWebviewAskResponse).toHaveBeenCalledWith("messageResponse", "Accepted edit", [])
-		expect(fixture.store.get(`task-${fixture.task.taskId}`)).toBeUndefined()
-	})
+	it.each(["owned", "foreign at edit admission"] as const)(
+		"applies a pending checkpoint edit only while it is $state",
+		async (state) => {
+			vi.useFakeTimers()
+			await handleCheckpointRestoreOperation({
+				...fixture.config,
+				operation: "edit",
+				editData: { editedContent: "Accepted edit", images: [], apiConversationHistoryIndex: 0 },
+			})
+			const restored = { ...fixture.taskDouble, abort: false } as unknown as Task
+			constructTask.mockReturnValueOnce(restored)
+			await ClineProvider.prototype.createTaskWithHistoryItem.call(fixture.provider, fixture.historyItem, {
+				startTask: false,
+			})
+			if (state === "foreign at edit admission") {
+				fixture.providerDouble.taskHistoryStore.assertTaskOwnership.mockRejectedValueOnce(
+					new Error("Owner changed"),
+				)
+			}
+			await vi.advanceTimersByTimeAsync(100)
+			if (state === "foreign at edit admission") {
+				expect(fixture.taskDouble.overwriteClineMessages).not.toHaveBeenCalled()
+				expect(fixture.taskDouble.overwriteApiConversationHistory).not.toHaveBeenCalled()
+				expect(fixture.taskDouble.handleWebviewAskResponse).not.toHaveBeenCalled()
+				return
+			}
+			expect(fixture.taskDouble.overwriteClineMessages).toHaveBeenCalledWith(
+				fixture.task.clineMessages.slice(0, 1),
+			)
+			expect(fixture.taskDouble.overwriteApiConversationHistory).toHaveBeenCalledWith([])
+			expect(fixture.taskDouble.handleWebviewAskResponse).toHaveBeenCalledWith(
+				"messageResponse",
+				"Accepted edit",
+				[],
+			)
+			expect(fixture.store.get(`task-${fixture.task.taskId}`)).toBeUndefined()
+		},
+	)
 })

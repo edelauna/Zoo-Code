@@ -1529,6 +1529,9 @@ describe("Cline", () => {
 					}, options),
 				)
 
+				vi.spyOn(mockProvider.taskHistoryStore, "assertTaskOwnership").mockImplementation(
+					async (id) => (await mockProvider.getTaskWithId(id)).historyItem,
+				)
 				vi.spyOn(mockProvider, "createTaskWithHistoryItem").mockImplementation((historyItem) =>
 					ClineProvider.prototype.createTaskWithHistoryItem.call(mockProvider, historyItem, {
 						startTask: false,

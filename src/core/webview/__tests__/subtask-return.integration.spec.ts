@@ -178,6 +178,125 @@ describe("subtask return production contract (#2677)", () => {
 		await fs.rm(storage, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 })
 	})
 
+	it.each(["open", "resume current", "focus current"] as const)(
+		"rejects a stale history %s before scheduling a foreign task",
+		async (entry) => {
+			const target = entry === "open" ? "parent" : child.taskId
+			const historyFile = path.join(storage, "tasks", target, GlobalFileNames.historyItem)
+			const before = savedCompletion(storage)
+			const stale = provider.taskHistoryStore.get(target)!
+			const foreign = JSON.stringify({ ...stale, engine: "kernel" })
+			await fs.writeFile(historyFile, foreign)
+			const schedule = vi.spyOn(provider["taskScheduler"], "schedule")
+			const evict = vi.spyOn(provider, "evictCurrentTask")
+
+			const result =
+				entry === "resume current" ? provider.restartTaskIfCurrent(child) : provider.showTaskWithId(target)
+			await expect(result).rejects.toThrow("rejected a write")
+
+			expect(provider.getCurrentTask()).toBe(child)
+			expect(evict).not.toHaveBeenCalled()
+			expect(schedule).not.toHaveBeenCalled()
+			expect(await fs.readFile(historyFile, "utf8")).toBe(foreign)
+			const after = savedCompletion(storage)
+			expect(after.ui).toBe(before.ui)
+			expect(after.api).toBe(before.api)
+		},
+	)
+
+	it("opens and resumes an existing legacy record without an engine marker", async () => {
+		const record = history("legacy-open", { workspace: storage })
+		await provider.taskHistoryStore.upsert(record)
+		const file = path.join(storage, "tasks", record.id, GlobalFileNames.historyItem)
+		await fs.writeFile(file, JSON.stringify(record))
+		const run = vi.spyOn(Task.prototype, "run").mockResolvedValue(undefined)
+
+		await provider.showTaskWithId(record.id)
+		await vi.waitFor(() => expect(run).toHaveBeenCalledOnce())
+
+		expect(provider.getCurrentTask()?.taskId).toBe(record.id)
+	})
+
+	it("disposes a task whose owner changes while queued without saving messages", async () => {
+		const record = history("queued", { workspace: storage })
+		await provider.taskHistoryStore.upsert(record)
+		await saveTaskMessages({ taskId: record.id, globalStoragePath: storage, messages: [] })
+		await saveApiMessages({
+			taskId: record.id,
+			globalStoragePath: storage,
+			messages: [{ role: "user", content: "Keep this" }],
+		})
+		const dir = path.join(storage, "tasks", record.id)
+		const uiFile = path.join(dir, GlobalFileNames.uiMessages)
+		const apiFile = path.join(dir, GlobalFileNames.apiConversationHistory)
+		const outputDir = path.join(dir, "command-output")
+		const commandOutput = path.join(outputDir, "cmd-1")
+		await fs.mkdir(outputDir)
+		await fs.writeFile(commandOutput, "keep peer output")
+		const [uiBefore, apiBefore] = await Promise.all([fs.readFile(uiFile, "utf8"), fs.readFile(apiFile, "utf8")])
+		let admit!: () => void
+		const gate = new Promise<void>((resolve) => {
+			admit = resolve
+		})
+		vi.spyOn(provider["taskScheduler"], "schedule").mockImplementation(async (_task, run) => {
+			await gate
+			await run()
+		})
+		const restored = await provider.createTaskWithHistoryItem(record)
+		const run = vi.spyOn(restored, "run").mockResolvedValue(undefined)
+		const dispose = vi.spyOn(restored, "dispose")
+		const historyPath = path.join(dir, GlobalFileNames.historyItem)
+		const foreign = JSON.stringify({ ...record, engine: "kernel" })
+		await fs.writeFile(historyPath, foreign)
+
+		admit()
+		await vi.waitFor(() => expect(dispose).toHaveBeenCalledOnce())
+		await dispose.mock.results[0]?.value
+
+		expect(provider["taskRegistry"].getById(record.id)).toBeUndefined()
+		expect(run).not.toHaveBeenCalled()
+		expect(await fs.readFile(historyPath, "utf8")).toBe(foreign)
+		expect(await fs.readFile(uiFile, "utf8")).toBe(uiBefore)
+		expect(await fs.readFile(apiFile, "utf8")).toBe(apiBefore)
+		expect(await fs.readFile(commandOutput, "utf8")).toBe("keep peer output")
+	})
+
+	it("does not run or resave a returned parent that changes owner before continuation", async () => {
+		let admit!: () => void
+		const gate = new Promise<void>((resolve) => {
+			admit = resolve
+		})
+		vi.spyOn(provider["taskScheduler"], "schedule").mockImplementation(async (_task, run) => {
+			await gate
+			await run()
+		})
+		await expect(
+			provider.reopenParentFromDelegation({
+				parentTaskId: "parent",
+				childTaskId: "child",
+				completionResultSummary: "9",
+			}),
+		).resolves.toBe(true)
+		if (!parent) throw new Error("Expected parent to be installed")
+
+		const resume = vi.mocked(parent.resumeAfterDelegation)
+		const dispose = vi.spyOn(parent, "dispose")
+		const before = savedCompletion(storage)
+		const historyFile = path.join(storage, "tasks", "parent", GlobalFileNames.historyItem)
+		const foreign = JSON.stringify({ ...before.parent, engine: "kernel" })
+		await fs.writeFile(historyFile, foreign)
+		admit()
+		await vi.waitFor(() => expect(dispose).toHaveBeenCalledOnce())
+		await dispose.mock.results[0]?.value
+
+		expect(provider["taskRegistry"].getById("parent")).toBeUndefined()
+		expect(resume).not.toHaveBeenCalled()
+		expect(await fs.readFile(historyFile, "utf8")).toBe(foreign)
+		const after = savedCompletion(storage)
+		expect(after.api).toBe(before.api)
+		expect(after.ui).toBe(before.ui)
+	})
+
 	it("writes the legacy engine through the provider's store", async () => {
 		const file = path.join(storage, "tasks", "parent", GlobalFileNames.historyItem)
 		const persisted: unknown = JSON.parse(await fs.readFile(file, "utf8"))

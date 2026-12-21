@@ -496,6 +496,7 @@ describe("ClineProvider - Sticky Mode", () => {
 			const updateGlobalStateSpy = vi.spyOn(provider as any, "updateGlobalState").mockResolvedValue(undefined)
 
 			// Initialize task with history item
+			vi.spyOn(provider.taskHistoryStore, "assertTaskOwnership").mockResolvedValue(historyItem)
 			await provider.createTaskWithHistoryItem(historyItem)
 
 			// Verify mode was restored via updateGlobalState
@@ -538,6 +539,7 @@ describe("ClineProvider - Sticky Mode", () => {
 			const handleModeSwitchSpy = vi.spyOn(provider, "handleModeSwitch").mockResolvedValue()
 
 			// Initialize task with history item
+			vi.spyOn(provider.taskHistoryStore, "assertTaskOwnership").mockResolvedValue(historyItem)
 			await provider.createTaskWithHistoryItem(historyItem)
 
 			// Verify mode was not changed (should use current mode)
@@ -733,6 +735,7 @@ describe("ClineProvider - Sticky Mode", () => {
 			const handleModeSwitchSpy = vi.spyOn(provider, "handleModeSwitch").mockResolvedValue()
 
 			// Initialize task with history item - should not throw
+			vi.spyOn(provider.taskHistoryStore, "assertTaskOwnership").mockResolvedValue(historyItem)
 			await expect(provider.createTaskWithHistoryItem(historyItem)).resolves.not.toThrow()
 
 			// Verify mode switch was not called with null
@@ -774,6 +777,7 @@ describe("ClineProvider - Sticky Mode", () => {
 			}
 
 			// Restore the task from history
+			vi.spyOn(provider.taskHistoryStore, "assertTaskOwnership").mockResolvedValue(historyItem)
 			await provider.createTaskWithHistoryItem(historyItem)
 
 			// Verify that the mode was restored
@@ -819,6 +823,7 @@ describe("ClineProvider - Sticky Mode", () => {
 			const handleModeSwitchSpy = vi.spyOn(provider, "handleModeSwitch").mockResolvedValue()
 
 			// Initialize task with history item - should not throw
+			vi.spyOn(provider.taskHistoryStore, "assertTaskOwnership").mockResolvedValue(historyItem)
 			await expect(provider.createTaskWithHistoryItem(historyItem)).resolves.not.toThrow()
 
 			// Verify mode switch was not called with deleted mode
@@ -1226,6 +1231,7 @@ describe("ClineProvider - Sticky Mode", () => {
 			vi.clearAllMocks()
 
 			// Start initialization
+			vi.spyOn(provider.taskHistoryStore, "assertTaskOwnership").mockResolvedValue(historyItem)
 			const initPromise = provider.createTaskWithHistoryItem(historyItem)
 
 			// Try to switch mode during initialization

@@ -54,6 +54,7 @@ vi.mock("../core/task-persistence", async (importOriginal) => {
 })
 
 import { ClineProvider } from "../core/webview/ClineProvider"
+import { OwnershipRejectedError } from "../core/task-persistence/taskStoreConcurrency"
 import { readTaskMessages } from "../core/task-persistence/taskMessages"
 import { readApiMessages, saveApiMessages, saveTaskMessages } from "../core/task-persistence"
 import { makeProviderStub } from "./helpers/provider-stub"
@@ -97,6 +98,7 @@ function makeTaskHistoryStoreStub<Child extends { id: string }, Parent extends {
 	return {
 		atomicUpdatePair: overrides.atomicUpdatePair ?? atomicUpdatePair,
 		get: vi.fn((id: string) => itemMap.get(id)),
+		assertTaskOwnership: vi.fn(async (id: string) => itemMap.get(id)),
 		invalidate: vi.fn().mockResolvedValue(undefined),
 	}
 }
@@ -106,6 +108,7 @@ function makeStatefulTaskHistoryStore(...items: HistoryItem[]) {
 
 	return {
 		get: vi.fn((id: string) => itemMap.get(id)),
+		assertTaskOwnership: vi.fn(async (id: string) => itemMap.get(id)),
 		invalidate: vi.fn().mockResolvedValue(undefined),
 		atomicUpdatePair: vi.fn(
 			async (
@@ -1158,7 +1161,7 @@ describe("History resume delegation - parent metadata transitions", () => {
 			}),
 			{ startTask: false },
 		)
-		await vi.waitFor(() => expect(taskHistoryStore.invalidate).toHaveBeenCalledWith("parent-rpd02"))
+		await vi.waitFor(() => expect(taskHistoryStore.assertTaskOwnership).toHaveBeenCalledWith("parent-rpd02"))
 		expect(parentInstance.resumeAfterDelegation).not.toHaveBeenCalled()
 	})
 
@@ -1447,20 +1450,25 @@ describe("History resume delegation - parent metadata transitions", () => {
 			const completedParent = taskHistoryStore.get(parentInstance.taskId)
 			if (cancelled) cancelledDelegationChildIds.add("child-c1")
 			if (currentMismatch) currentTask = { taskId: "other-parent-instance" }
-			taskHistoryStore.get.mockImplementation((id: string) =>
-				id === parentInstance.taskId && !missingPersisted
-					? ({ ...completedParent, ...persisted } as HistoryItem)
-					: undefined,
-			)
-
-			await runScheduledContinuation()
+			if (missingPersisted) {
+				taskHistoryStore.assertTaskOwnership.mockRejectedValueOnce(
+					new OwnershipRejectedError(parentInstance.taskId, undefined, "legacy"),
+				)
+				await expect(runScheduledContinuation()).rejects.toBeInstanceOf(OwnershipRejectedError)
+			} else {
+				taskHistoryStore.assertTaskOwnership.mockResolvedValueOnce({
+					...completedParent,
+					...persisted,
+				} as HistoryItem)
+				await runScheduledContinuation()
+				expect(log).toHaveBeenCalledWith(expect.stringContaining("Skipping stale parent continuation"))
+			}
 			expect(parentInstance.resumeAfterDelegation).not.toHaveBeenCalled()
 			expect(emit).not.toHaveBeenCalledWith(
 				RooCodeEventName.TaskDelegationResumed,
 				parentInstance.taskId,
 				"child-c1",
 			)
-			expect(log).toHaveBeenCalledWith(expect.stringContaining("Skipping stale parent continuation"))
 		},
 	)
 
@@ -1797,6 +1805,7 @@ describe("History resume delegation - parent metadata transitions", () => {
 				},
 			),
 			get: vi.fn((id: string) => itemMap.get(id)),
+			assertTaskOwnership: vi.fn(async (id: string) => itemMap.get(id)),
 		}
 
 		const postMessageToWebview = vi.fn().mockResolvedValue(undefined)

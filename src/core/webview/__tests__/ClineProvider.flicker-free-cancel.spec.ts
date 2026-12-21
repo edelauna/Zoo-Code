@@ -277,6 +277,7 @@ vi.mock("../../task-persistence", async (importOriginal) => {
 				initialized: Promise.resolve(),
 				get: vi.fn().mockReturnValue(undefined),
 				getAll: vi.fn().mockReturnValue([]),
+				assertTaskOwnership: vi.fn().mockResolvedValue(undefined),
 				upsert: vi.fn().mockResolvedValue([]),
 				delete: vi.fn().mockResolvedValue(undefined),
 				deleteMany: vi.fn().mockResolvedValue(undefined),

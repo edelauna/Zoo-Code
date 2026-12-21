@@ -895,7 +895,9 @@ describe("ClineProvider Task History Synchronization", () => {
 				apiConfiguration: { ...state.apiConfiguration, consecutiveMistakeLimit: 6, toolRepetitionSoftLimit: 4 },
 			})
 
-			await provider.createTaskWithHistoryItem(createHistoryItem({ id: "resumed-task", task: "Resumed task" }), {
+			const savedTask = createHistoryItem({ id: "resumed-task", task: "Resumed task" })
+			vi.spyOn(provider.taskHistoryStore, "assertTaskOwnership").mockResolvedValue(savedTask)
+			await provider.createTaskWithHistoryItem(savedTask, {
 				startTask: false,
 			})
 
