@@ -443,7 +443,12 @@ function nextSteps(state: ModelState, scenario: Scenario): TraceStep[] {
 						const targetWrite = target.writes![target.writeIndex]!
 						next.locks[targetWrite.taskId] = spec.id
 						const persisted = next.disk[targetWrite.taskId]
-						if (spec.kind === "auto-title" && (!persisted || persisted.autoTitle)) {
+						if (
+							spec.kind === "auto-title" &&
+							(!persisted ||
+								persisted.autoTitle ||
+								(persisted.engine ?? "legacy") !== (spec.writer ?? "legacy"))
+						) {
 							target.phase = "skipped"
 							delete next.locks[targetWrite.taskId]
 							delete next.hostMutexes[spec.host]
@@ -791,6 +796,12 @@ const foreignWriter = { ...operationSpecs["metadata-b"], writer: "kernel" } as c
 const legacyOwnedParent = { parent: item("parent", { engine: "legacy" }) }
 
 const scenarios: Scenario[] = [
+	{
+		name: "generated title skips a foreign task",
+		initialRecords: { parent: item("parent", { engine: "kernel" }) },
+		operations: [operationSpecs["auto-title-a"]],
+		check: (state) => (state.commits.length ? ["foreign title reached disk"] : []),
+	},
 	{
 		name: "foreign engine write rejection",
 		initialRecords: legacyOwnedParent,
