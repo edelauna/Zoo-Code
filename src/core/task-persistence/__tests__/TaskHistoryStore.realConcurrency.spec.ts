@@ -357,6 +357,36 @@ describe("TaskHistoryStore real cross-host locking", () => {
 		}
 	})
 
+	it.each(["missing", "unreadable"])("rejects a pair before writing if peer history is %s", async (state) => {
+		const storagePath = await fs.mkdtemp(path.join(os.tmpdir(), "task-history-pair-unavailable-"))
+		const store = new TaskHistoryStore(storagePath, { writer: "legacy" })
+		try {
+			await store.initialize()
+			await store.upsert(item("first"))
+			await store.upsert(item("second"))
+			const firstFile = path.join(storagePath, "tasks", "first", "history_item.json")
+			const secondFile = path.join(storagePath, "tasks", "second", "history_item.json")
+			const originalFirst = await fs.readFile(firstFile, "utf8")
+			if (state === "missing") await fs.unlink(secondFile)
+			else await fs.writeFile(secondFile, "{")
+
+			await expect(
+				store.atomicUpdatePair(
+					"first",
+					"second",
+					(record) => ({ ...record, task: "updated first" }),
+					(record) => ({ ...record, task: "updated second" }),
+				),
+			).rejects.toThrow("second missing or unreadable on disk")
+			expect(await fs.readFile(firstFile, "utf8")).toBe(originalFirst)
+			if (state === "missing") await expect(fs.access(secondFile)).rejects.toMatchObject({ code: "ENOENT" })
+			else expect(await fs.readFile(secondFile, "utf8")).toBe("{")
+		} finally {
+			store.dispose()
+			await fs.rm(storagePath, { recursive: true, force: true })
+		}
+	})
+
 	it("keeps and rolls forward an eligible partial pair after a late ownership change", async () => {
 		const storagePath = await fs.mkdtemp(path.join(os.tmpdir(), "task-history-pair-owner-cut-"))
 		const store = new TaskHistoryStore(storagePath, { writer: "legacy" })
@@ -399,8 +429,9 @@ describe("TaskHistoryStore real cross-host locking", () => {
 			})
 
 			expect(store.get(parent.id)?.engine).toBe("kernel")
-			// Restore a legacy-owned pair to exercise the existing ADR-0005
-			// roll-forward. Foreign reconciliation is covered separately.
+			// The rejected write leaves the child committed and the foreign parent unchanged.
+			// Restore legacy ownership to exercise ADR-0005 roll-forward. Startup
+			// reconciliation of an ownership mismatch is tracked in #18.
 			await fs.writeFile(parentFile, JSON.stringify({ ...parent, engine: "legacy" }))
 			await fresh.initialize()
 			expect(fresh.get(parent.id)).toMatchObject({ status: "active", completedByChildId: child.id })

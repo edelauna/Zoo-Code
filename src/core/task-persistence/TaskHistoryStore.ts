@@ -1149,15 +1149,16 @@ export class TaskHistoryStore {
 	}
 
 	/**
-	 * Check both disk owners before starting a pair operation. A peer can
-	 * still change ownership later. The locked merge is authoritative.
+	 * Check both disk owners before starting a pair operation. Missing or unreadable
+	 * histories fail closed before either write. The locked merges still recheck
+	 * ownership in case a peer changes it after this preflight.
 	 */
 	public async assertPairOwnership(firstId: string, secondId: string): Promise<void> {
 		const diskRecords = await Promise.all([this.readTaskFile(firstId), this.readTaskFile(secondId)])
 		for (const [index, taskId] of [firstId, secondId].entries()) {
 			const disk = diskRecords[index]
 			if (disk?.id !== taskId) {
-				throw new Error(`[TaskHistoryStore] atomicUpdatePair: ${taskId} missing or unreadable on disk`)
+				throw new Error(`[TaskHistoryStore] assertPairOwnership: ${taskId} missing or unreadable on disk`)
 			}
 			const owner = recordEngine(disk)
 			if (owner !== this.writer) throw new OwnershipRejectedError(taskId, owner, this.writer)
