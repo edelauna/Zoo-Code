@@ -803,9 +803,13 @@ const legacyOwnedParent = { parent: item("parent", { engine: "legacy" }) }
 const scenarios: Scenario[] = [
 	{
 		name: "delete skips a foreign task",
-		initialRecords: { parent: item("parent", { engine: "kernel" }) },
+		initialRecords: { "child-a": item("child-a", { engine: "kernel" }) },
 		operations: [operationSpecs["delete-a"]],
-		check: (state) => (state.disk.parent ? [] : ["foreign record was deleted"]),
+		check: (state) => {
+			if (!state.disk["child-a"]) return ["foreign record was deleted"]
+			const phase = state.operations["delete-a"]?.phase
+			return phase === "done" ? ["foreign delete completed without skipping"] : []
+		},
 	},
 	{
 		name: "foreign engine write rejection",

@@ -114,9 +114,11 @@ describe("subtask return production contract (#2677)", () => {
 	let provider: ClineProvider
 	let child: Task
 	let parent: Task | undefined
+	let grandchildTask: Task | undefined
 
 	beforeEach(async () => {
 		parent = undefined
+		grandchildTask = undefined
 		storage = await fs.mkdtemp(path.join(os.tmpdir(), "subtask-return-"))
 		const context = makeExtensionContext({ globalStorageUri: makeUri(storage) })
 		const proxy = new ContextProxy(context)
@@ -171,6 +173,7 @@ describe("subtask return production contract (#2677)", () => {
 	})
 
 	afterEach(async () => {
+		await grandchildTask?.dispose()
 		await child?.dispose()
 		await parent?.dispose()
 		await provider?.dispose()
@@ -184,27 +187,55 @@ describe("subtask return production contract (#2677)", () => {
 		expect(persisted).toMatchObject({ engine: "legacy" })
 	})
 
-	it("leaves a foreign child and its descendants intact during cascade deletion", async () => {
-		expect(provider.getCurrentTask()).toBe(child)
+	it("stops an owned live task before deleting its history", async () => {
 		const abort = vi.spyOn(child, "abortTask")
-		const grandchild = history("grandchild", { parentTaskId: "child", rootTaskId: "parent" })
-		await provider.taskHistoryStore.upsert(grandchild)
-		const old = savedCompletion(storage)
-		await provider.taskHistoryStore.upsert({ ...old.child, childIds: [grandchild.id] })
-		const childDir = path.join(storage, "tasks", "child")
-		const childFile = path.join(childDir, GlobalFileNames.historyItem)
-		const persisted = JSON.stringify({ ...old.child, childIds: [grandchild.id], engine: "kernel" })
-		await fs.writeFile(childFile, persisted)
+		const removeHistory = vi.spyOn(provider.taskHistoryStore, "deleteMany")
+		const childDir = path.join(storage, "tasks", child.taskId)
 
-		await provider.deleteTaskWithId("parent")
+		await provider.deleteTaskWithId(child.taskId)
 
-		expect(provider.getCurrentTask()).toBe(child)
-		expect(abort).not.toHaveBeenCalled()
-		expect(await fs.readFile(childFile, "utf8")).toBe(persisted)
-		const grandchildFile = path.join(storage, "tasks", grandchild.id, GlobalFileNames.historyItem)
-		expect(JSON.parse(await fs.readFile(grandchildFile, "utf8"))).toMatchObject(grandchild)
-		await expect(fs.access(path.join(storage, "tasks", "parent"))).rejects.toMatchObject({ code: "ENOENT" })
+		expect(provider.getCurrentTask()).toBeUndefined()
+		expect(abort).toHaveBeenCalledOnce()
+		expect(abort.mock.invocationCallOrder[0]).toBeLessThan(removeHistory.mock.invocationCallOrder[0]!)
+		await expect(fs.access(childDir)).rejects.toMatchObject({ code: "ENOENT" })
 	})
+
+	it.each(["foreign child", "owned grandchild"] as const)(
+		"leaves a foreign branch intact when its %s is open during cascade deletion",
+		async (entry) => {
+			const grandchild = history("grandchild", { parentTaskId: "child", rootTaskId: "parent" })
+			await provider.taskHistoryStore.upsert(grandchild)
+			const old = savedCompletion(storage)
+			await provider.taskHistoryStore.upsert({ ...old.child, childIds: [grandchild.id] })
+			if (entry === "owned grandchild") {
+				grandchildTask = new Task({
+					provider,
+					apiConfiguration: { apiProvider: providerIdentifiers.anthropic },
+					historyItem: grandchild,
+					startTask: false,
+					enableCheckpoints: false,
+					workspacePath: storage,
+					onCreated: provider["taskCreationCallback"],
+				})
+				await provider.addClineToStack(grandchildTask)
+			}
+			const current = grandchildTask ?? child
+			expect(provider.getCurrentTask()).toBe(current)
+			const abort = vi.spyOn(current, "abortTask")
+			const childFile = path.join(storage, "tasks", "child", GlobalFileNames.historyItem)
+			const persisted = JSON.stringify({ ...old.child, childIds: [grandchild.id], engine: "kernel" })
+			await fs.writeFile(childFile, persisted)
+
+			await provider.deleteTaskWithId("parent")
+
+			expect(provider.getCurrentTask()).toBe(current)
+			expect(abort).not.toHaveBeenCalled()
+			expect(await fs.readFile(childFile, "utf8")).toBe(persisted)
+			const grandchildFile = path.join(storage, "tasks", grandchild.id, GlobalFileNames.historyItem)
+			expect(JSON.parse(await fs.readFile(grandchildFile, "utf8"))).toMatchObject(grandchild)
+			await expect(fs.access(path.join(storage, "tasks", "parent"))).rejects.toMatchObject({ code: "ENOENT" })
+		},
+	)
 
 	it("does not publish an isolated completed status while the parent still awaits this child", async () => {
 		const completed = vi.fn()

@@ -2908,7 +2908,13 @@ export class ClineProvider
 					lineage.push(next)
 				}
 				const owned = await Promise.all(lineage.map((taskId) => this.taskHistoryStore.canDeleteTask(taskId)))
-				if (owned.every(Boolean) && this.getCurrentTask() === current) await this.removeClineFromStack()
+				if (this.getCurrentTask() !== current) {
+					this.log(
+						`[deleteTaskWithId] Current task changed while checking ownership for ${id}; retry deletion`,
+					)
+					return
+				}
+				if (owned.every(Boolean)) await this.removeClineFromStack()
 			}
 
 			const rejected = new Set(await this.taskHistoryStore.deleteMany(allIdsToDelete, cascadeParents))
@@ -2921,7 +2927,10 @@ export class ClineProvider
 			const globalStoragePath = this.contextProxy.globalStorageUri.fsPath
 
 			for (const taskId of allIdsToDelete) {
-				if (rejected.has(taskId)) continue
+				if (rejected.has(taskId)) {
+					this.log(`[deleteTaskWithId] History deletion not confirmed for ${taskId}; retaining its files`)
+					continue
+				}
 				this.taskTitleService.cancel(taskId, "deleted")
 				try {
 					await ShadowCheckpointService.deleteTask({ taskId, globalStorageDir, workspaceDir })
