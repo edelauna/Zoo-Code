@@ -204,13 +204,17 @@ export class TaskHistoryStore {
 
 	/**
 	 * Transfer one record after the caller has drained the old owner or proved it dead.
+	 * A write-through failure occurs after disk ownership has changed. Read the
+	 * persisted owner before retrying or admitting execution.
 	 */
 	async transferOwner(taskId: string, from: TaskEngine, to: TaskEngine): Promise<void> {
 		if (from === to) throw new Error("Ownership transfer requires different engines")
 
 		await this.withLock(async () => {
 			let written: HistoryItem | undefined
-			await safeWriteJson(await this.getTaskFilePath(taskId), undefined, {
+			const tasksDir = await this.getTasksDir()
+			await safeWriteJson(path.join(tasksDir, taskId, GlobalFileNames.historyItem), undefined, {
+				allowedRoot: tasksDir,
 				merge: (existing) => {
 					if (!existing || typeof existing !== "object" || !("id" in existing) || existing.id !== taskId) {
 						throw new Error(`Cannot transfer ownership of missing or invalid task ${taskId}`)

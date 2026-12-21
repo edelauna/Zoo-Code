@@ -10,7 +10,10 @@
 \* Expected: requiring the kernel lock permits takeover after a crash.
 \* Cost: one task, two engines and one kernel lock.
 \* Findings: no takeover strands work; takeover without the lock permits overlap.
-\* Review ratchet: covered 0, added 0, gap 0.
+\* check.sh: lock passes in 11 states; none violates NotStranded; nolock violates NoDualExecution.
+\* TaskHistoryStore.transferOwner supplies the record update only. Phase 4 callers
+\* must implement the drain or dead-owner proof assumed here.
+\* Review ratchet: covered 0, added 2, gap 0.
 CONSTANT TAKEOVER
 VARIABLES flipped, kAlive, lock, owner, kRun, lRun
 
