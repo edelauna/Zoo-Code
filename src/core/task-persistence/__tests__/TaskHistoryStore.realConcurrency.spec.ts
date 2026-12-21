@@ -101,6 +101,105 @@ function createAction(actionId: string, message: string) {
 }
 
 describe("TaskHistoryStore real cross-host locking", () => {
+	it("accepts only one transfer from the same expected owner across stores", async () => {
+		const storagePath = await fs.mkdtemp(path.join(os.tmpdir(), "task-history-transfer-race-"))
+		const first = new TaskHistoryStore(storagePath, { writer: "legacy" })
+		const second = new TaskHistoryStore(storagePath, { writer: "kernel" })
+		try {
+			await first.initialize()
+			await first.upsert(item("transfer-race"))
+			await second.initialize()
+			const results = await Promise.allSettled([
+				first.transferOwner("transfer-race", "legacy", "kernel"),
+				second.transferOwner("transfer-race", "legacy", "kernel"),
+			])
+			expect(results).toContainEqual({ status: "fulfilled", value: undefined })
+			expect(results).toContainEqual({ status: "rejected", reason: expect.any(OwnershipRejectedError) })
+			const file = path.join(storagePath, "tasks", "transfer-race", "history_item.json")
+			expect(JSON.parse(await fs.readFile(file, "utf8"))).toMatchObject({ engine: "kernel" })
+		} finally {
+			first.dispose()
+			second.dispose()
+			await fs.rm(storagePath, { recursive: true, force: true })
+		}
+	})
+
+	it("keeps the committed owner if history projection fails after transfer", async () => {
+		const storagePath = await fs.mkdtemp(path.join(os.tmpdir(), "task-history-transfer-callback-"))
+		const onWrite = vi.fn().mockResolvedValue(undefined)
+		const store = new TaskHistoryStore(storagePath, { writer: "legacy", onWrite })
+		try {
+			await store.initialize()
+			await store.upsert(item("transfer-callback"))
+			onWrite.mockRejectedValueOnce(new Error("projection failed"))
+
+			await expect(store.transferOwner("transfer-callback", "legacy", "kernel")).rejects.toThrow(
+				"projection failed",
+			)
+
+			const file = path.join(storagePath, "tasks", "transfer-callback", "history_item.json")
+			expect(JSON.parse(await fs.readFile(file, "utf8"))).toMatchObject({ engine: "kernel" })
+			expect(store.get("transfer-callback")?.engine).toBe("kernel")
+			await expect(store.transferOwner("transfer-callback", "legacy", "kernel")).rejects.toBeInstanceOf(
+				OwnershipRejectedError,
+			)
+		} finally {
+			store.dispose()
+			await fs.rm(storagePath, { recursive: true, force: true })
+		}
+	})
+
+	it.each([
+		{ scenario: "transfer", diskOwner: "legacy", from: "legacy", to: "kernel" },
+		{ scenario: "takeover", diskOwner: "kernel", from: "kernel", to: "legacy" },
+		{ scenario: "wrong owner", diskOwner: "legacy", from: "kernel", to: "legacy" },
+		{ scenario: "missing", diskOwner: undefined, from: "legacy", to: "kernel" },
+		{ scenario: "same owner", diskOwner: "legacy", from: "legacy", to: "legacy" },
+		{ scenario: "stale view", diskOwner: "kernel", from: "legacy", to: "kernel" },
+	] as const)("checks the persisted owner during $scenario", async ({ scenario, diskOwner, from, to }) => {
+		const storagePath = await fs.mkdtemp(path.join(os.tmpdir(), "task-history-transfer-"))
+		const onWrite = vi.fn()
+		const store = new TaskHistoryStore(storagePath, { writer: to, onWrite })
+		try {
+			const record = item("transfer")
+			const filePath = path.join(storagePath, "tasks", record.id, "history_item.json")
+			await fs.mkdir(path.dirname(filePath), { recursive: true })
+			if (diskOwner !== undefined) {
+				const initialOwner = scenario === "stale view" ? from : diskOwner
+				await fs.writeFile(filePath, JSON.stringify({ ...record, engine: initialOwner }))
+			}
+			await store.initialize()
+			if (scenario === "stale view") {
+				expect(store.get(record.id)?.engine).toBe(from)
+				await fs.writeFile(filePath, JSON.stringify({ ...record, engine: diskOwner }))
+			}
+			onWrite.mockClear()
+			const transfer = store.transferOwner(record.id, from, to)
+			if (scenario === "transfer" || scenario === "takeover") {
+				await expect(transfer).resolves.toBeUndefined()
+				const expected = { ...record, engine: to }
+				expect(JSON.parse(await fs.readFile(filePath, "utf8"))).toEqual(expected)
+				expect(store.get(record.id)).toEqual(expected)
+				expect(onWrite).toHaveBeenCalledWith([expected])
+				return
+			}
+
+			if (scenario === "wrong owner" || scenario === "stale view") {
+				await expect(transfer).rejects.toBeInstanceOf(OwnershipRejectedError)
+			} else {
+				await expect(transfer).rejects.toThrow(
+					scenario === "missing" ? "missing or invalid" : "different engines",
+				)
+			}
+			expect(onWrite).not.toHaveBeenCalled()
+			if (diskOwner === undefined) await expect(fs.access(filePath)).rejects.toMatchObject({ code: "ENOENT" })
+			else expect(JSON.parse(await fs.readFile(filePath, "utf8"))).toEqual({ ...record, engine: diskOwner })
+		} finally {
+			store.dispose()
+			await fs.rm(storagePath, { recursive: true, force: true })
+		}
+	})
+
 	it.each(["legacy", "kernel"] as const)("keeps the %s stamp after creation and updates", async (writer) => {
 		const storagePath = await fs.mkdtemp(path.join(os.tmpdir(), "task-history-writer-"))
 		const store = new TaskHistoryStore(storagePath, { writer })

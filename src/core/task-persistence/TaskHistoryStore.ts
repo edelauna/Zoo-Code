@@ -18,6 +18,7 @@ import {
 	DeltaRejectedError,
 	mergeHistoryDelta,
 	OwnershipRejectedError,
+	recordEngine,
 } from "./taskStoreConcurrency"
 
 export { assertValidTransition, type HistoryItemStatus } from "./taskLifecycle"
@@ -199,6 +200,37 @@ export class TaskHistoryStore {
 	 */
 	async upsert(item: HistoryItem): Promise<HistoryItem[]> {
 		return this.withLock(() => this.upsertCore(item))
+	}
+
+	/**
+	 * Transfer one record after the caller has drained the old owner or proved it dead.
+	 * A write-through failure occurs after disk ownership has changed. Read the
+	 * persisted owner before retrying or admitting execution.
+	 */
+	async transferOwner(taskId: string, from: TaskEngine, to: TaskEngine): Promise<void> {
+		if (from === to) throw new Error("Ownership transfer requires different engines")
+
+		await this.withLock(async () => {
+			let written: HistoryItem | undefined
+			const tasksDir = await this.getTasksDir()
+			await safeWriteJson(path.join(tasksDir, taskId, GlobalFileNames.historyItem), undefined, {
+				allowedRoot: tasksDir,
+				merge: (existing) => {
+					if (!existing || typeof existing !== "object" || !("id" in existing) || existing.id !== taskId) {
+						throw new Error(`Cannot transfer ownership of missing or invalid task ${taskId}`)
+					}
+					const disk = existing as HistoryItem
+					const owner = recordEngine(disk)
+					if (owner !== from) throw new OwnershipRejectedError(taskId, owner, from)
+					written = { ...disk, engine: to }
+					return written
+				},
+			})
+			if (written) {
+				this.cache.set(taskId, written)
+				await this.onWrite?.(this.getAll())
+			}
+		})
 	}
 
 	/**
