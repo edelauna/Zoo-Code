@@ -2872,6 +2872,7 @@ export class ClineProvider
 
 			// Collect all task IDs to delete (parent + all subtasks)
 			const allIdsToDelete: string[] = [id]
+			const cascadeParents = new Map<string, string>()
 
 			if (cascadeSubtasks) {
 				// Recursively collect all child IDs
@@ -2880,6 +2881,8 @@ export class ClineProvider
 						const { historyItem: item } = await this.getTaskWithId(taskId)
 						if (item.childIds && item.childIds.length > 0) {
 							for (const childId of item.childIds) {
+								if (childId === id || cascadeParents.has(childId)) continue
+								cascadeParents.set(childId, taskId)
 								allIdsToDelete.push(childId)
 								await collectChildIds(childId)
 							}
@@ -2893,16 +2896,22 @@ export class ClineProvider
 				await collectChildIds(id)
 			}
 
-			// Remove from stack if any of the tasks to delete are in the current task stack
-			for (const taskId of allIdsToDelete) {
-				if (taskId === this.getCurrentTask()?.taskId) {
-					// Close the current task instance; delegation flows will be handled via metadata if applicable.
-					await this.removeClineFromStack()
-					break
+			// Stop a live task before deleting its history so its final save cannot recreate the record.
+			const current = this.getCurrentTask()
+			if (current && (current.taskId === id || cascadeParents.has(current.taskId))) {
+				const lineage: string[] = []
+				for (
+					let next: string | undefined = current.taskId;
+					next !== undefined;
+					next = cascadeParents.get(next)
+				) {
+					lineage.push(next)
 				}
+				const owned = await Promise.all(lineage.map((taskId) => this.taskHistoryStore.canDeleteTask(taskId)))
+				if (owned.every(Boolean) && this.getCurrentTask() === current) await this.removeClineFromStack()
 			}
 
-			const rejected = new Set(await this.taskHistoryStore.deleteMany(allIdsToDelete))
+			const rejected = new Set(await this.taskHistoryStore.deleteMany(allIdsToDelete, cascadeParents))
 			this.recentTasksCache = undefined
 
 			// Delete associated shadow repositories or branches and task directories

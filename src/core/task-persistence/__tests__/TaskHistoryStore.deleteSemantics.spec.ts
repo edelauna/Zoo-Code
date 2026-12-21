@@ -236,14 +236,14 @@ describe("TaskHistoryStore best-effort deletion semantics", () => {
 			expect(onWrite).toHaveBeenCalledTimes(1)
 		})
 
-		it("treats a missing file as a completed deletion", async () => {
+		it("does not authorize cleanup when history is missing", async () => {
 			const store = createStore()
 			await store.initialize()
 			onWrite.mockClear()
 
-			await expect(store.delete("never-existed")).resolves.toBe(true)
+			await expect(store.delete("never-existed")).resolves.toBe(false)
 			expect(store.get("never-existed")).toBeUndefined()
-			expect(onWrite).toHaveBeenCalledTimes(1)
+			expect(onWrite).not.toHaveBeenCalled()
 		})
 	})
 
