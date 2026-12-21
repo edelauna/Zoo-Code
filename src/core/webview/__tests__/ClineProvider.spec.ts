@@ -6359,6 +6359,7 @@ describe("ClineProvider", () => {
 			}
 
 			// Initialize with history item
+			vi.spyOn(provider.taskHistoryStore, "assertTaskOwnership").mockResolvedValue(historyItem)
 			await provider.createTaskWithHistoryItem(historyItem)
 
 			// Verify mode validation occurred
@@ -6433,6 +6434,7 @@ describe("ClineProvider", () => {
 			}
 
 			// Initialize with history item
+			vi.spyOn(provider.taskHistoryStore, "assertTaskOwnership").mockResolvedValue(historyItem)
 			await provider.createTaskWithHistoryItem(historyItem)
 
 			// Verify mode validation occurred
@@ -6485,6 +6487,7 @@ describe("ClineProvider", () => {
 			}
 
 			// Initialize with history item
+			vi.spyOn(provider.taskHistoryStore, "assertTaskOwnership").mockResolvedValue(historyItem)
 			await provider.createTaskWithHistoryItem(historyItem)
 
 			// Verify mode was preserved
@@ -6516,6 +6519,7 @@ describe("ClineProvider", () => {
 			}
 
 			// Initialize with history item
+			vi.spyOn(provider.taskHistoryStore, "assertTaskOwnership").mockResolvedValue(historyItem)
 			await provider.createTaskWithHistoryItem(historyItem)
 
 			// Verify no mode validation occurred (mode update not called)
@@ -6569,6 +6573,7 @@ describe("ClineProvider", () => {
 			}
 
 			// Initialize with history item - should not throw
+			vi.spyOn(provider.taskHistoryStore, "assertTaskOwnership").mockResolvedValue(historyItem)
 			await expect(provider.createTaskWithHistoryItem(historyItem)).resolves.not.toThrow()
 
 			// Verify error was logged but task restoration continued

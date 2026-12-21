@@ -610,6 +610,7 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 			])
 
 			// Initialize task with history item
+			vi.spyOn(provider.taskHistoryStore, "assertTaskOwnership").mockResolvedValue(historyItem)
 			await provider.createTaskWithHistoryItem(historyItem)
 
 			// Verify provider profile was restored via activateProviderProfile (restore-only: don't persist mode config)
@@ -644,6 +645,7 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 				{ name: "default", id: "default-id" },
 			])
 
+			vi.spyOn(provider.taskHistoryStore, "assertTaskOwnership").mockResolvedValue(historyItem)
 			await provider.createTaskWithHistoryItem(historyItem)
 
 			expect(activateProviderProfileSpy).not.toHaveBeenCalled()
@@ -675,6 +677,7 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 				apiProvider: providerIdentifiers.anthropic,
 			})
 
+			vi.spyOn(provider.taskHistoryStore, "assertTaskOwnership").mockResolvedValue(historyItem)
 			await provider.createTaskWithHistoryItem(historyItem)
 
 			expect(activateProviderProfileSpy).toHaveBeenCalledWith(
@@ -706,6 +709,7 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 				.mockResolvedValue(undefined)
 
 			// Initialize task with history item
+			vi.spyOn(provider.taskHistoryStore, "assertTaskOwnership").mockResolvedValue(historyItem)
 			await provider.createTaskWithHistoryItem(historyItem)
 
 			// Verify activateProviderProfile was NOT called for apiConfigName restoration
@@ -750,6 +754,7 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 			])
 
 			// Initialize task with history item
+			vi.spyOn(provider.taskHistoryStore, "assertTaskOwnership").mockResolvedValue(historyItem)
 			await provider.createTaskWithHistoryItem(historyItem)
 
 			// Verify task's apiConfigName was activated LAST (overriding mode-based config)
@@ -780,6 +785,7 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 			const logSpy = vi.spyOn(provider, "log")
 
 			// Initialize task with history item - should not throw
+			vi.spyOn(provider.taskHistoryStore, "assertTaskOwnership").mockResolvedValue(historyItem)
 			await expect(provider.createTaskWithHistoryItem(historyItem)).resolves.not.toThrow()
 
 			// Verify a warning was logged
@@ -1017,6 +1023,7 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 				.mockResolvedValue(undefined)
 
 			// Initialize task with history item - should not throw
+			vi.spyOn(provider.taskHistoryStore, "assertTaskOwnership").mockResolvedValue(historyItem)
 			await expect(provider.createTaskWithHistoryItem(historyItem)).resolves.not.toThrow()
 
 			// Verify activateProviderProfile was not called with null
@@ -1054,6 +1061,7 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 			const logSpy = vi.spyOn(provider, "log")
 
 			// Initialize task with history item - should not throw even though activation fails
+			vi.spyOn(provider.taskHistoryStore, "assertTaskOwnership").mockResolvedValue(historyItem)
 			await expect(provider.createTaskWithHistoryItem(historyItem)).resolves.not.toThrow()
 
 			// Verify error was logged

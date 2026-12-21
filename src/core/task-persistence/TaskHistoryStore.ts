@@ -17,6 +17,7 @@ import {
 	computeHistoryDelta,
 	DeltaRejectedError,
 	mergeHistoryDelta,
+	recordEngine,
 	OwnershipRejectedError,
 } from "./taskStoreConcurrency"
 
@@ -187,6 +188,16 @@ export class TaskHistoryStore {
 	 */
 	getByWorkspace(workspace: string): HistoryItem[] {
 		return this.getAll().filter((item) => item.workspace === workspace)
+	}
+
+	/** Read the current disk owner before admitting an existing task to execution. */
+	async assertTaskOwnership(taskId: string): Promise<HistoryItem> {
+		const record = await this.readTaskFile(taskId)
+		const owner = record?.id === taskId ? recordEngine(record) : undefined
+		if (!record || owner !== this.writer) {
+			throw new OwnershipRejectedError(taskId, owner, this.writer)
+		}
+		return record
 	}
 
 	// ────────────────────────────── Mutations ──────────────────────────────

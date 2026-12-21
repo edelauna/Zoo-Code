@@ -1547,6 +1547,8 @@ export class ClineProvider
 		historyItem: HistoryItem & { rootTask?: Task; parentTask?: Task },
 		options?: { startTask?: boolean },
 	): Promise<Task> {
+		await this.taskHistoryStore.assertTaskOwnership(historyItem.id)
+
 		// Check if we're rehydrating the current task to avoid flicker
 		const currentTask = this.getCurrentTask()
 		const isRehydratingCurrentTask = currentTask && currentTask.taskId === historyItem.id
@@ -1675,6 +1677,10 @@ export class ClineProvider
 			diffFuzzyThreshold,
 		})
 
+		const resumeOwnedTask = async () => {
+			await this.taskHistoryStore.assertTaskOwnership(task.taskId)
+			await task.run()
+		}
 		if (isRehydratingCurrentTask) {
 			// Replace the current task in-place to avoid UI flicker
 			const oldTask = this.taskRegistry.current
@@ -1712,7 +1718,7 @@ export class ClineProvider
 			)
 
 			if (options?.startTask !== false) {
-				scheduleTask(this.taskScheduler, task, "createTaskWithHistoryItem", undefined, (error) =>
+				scheduleTask(this.taskScheduler, task, "createTaskWithHistoryItem", resumeOwnedTask, (error) =>
 					this.cleanupFailedHistoryTask(task, error),
 				)
 			}
@@ -1724,7 +1730,7 @@ export class ClineProvider
 			)
 
 			if (options?.startTask !== false) {
-				scheduleTask(this.taskScheduler, task, "createTaskWithHistoryItem", undefined, (error) =>
+				scheduleTask(this.taskScheduler, task, "createTaskWithHistoryItem", resumeOwnedTask, (error) =>
 					this.cleanupFailedHistoryTask(task, error),
 				)
 			}
@@ -2754,6 +2760,8 @@ export class ClineProvider
 				// Non-current task.
 				const { historyItem } = await this.getTaskWithId(id)
 				await this.createTaskWithHistoryItem(historyItem) // Clears existing task.
+			} else {
+				await this.taskHistoryStore.assertTaskOwnership(id)
 			}
 
 			await this.postMessageToWebview({ type: "action", action: "chatButtonClicked" })
@@ -5358,8 +5366,7 @@ export class ClineProvider
 				const continuation = this.runDelegationTransition(parentTaskId, async () => {
 					await continuationAdmitted
 					if (!schedulerAdmitted) return {}
-					await this.taskHistoryStore.invalidate(parentTaskId)
-					const persistedParent = this.taskHistoryStore.get(parentTaskId)
+					const persistedParent = await this.taskHistoryStore.assertTaskOwnership(parentTaskId)
 					const currentTask = this.getCurrentTask()
 					if (
 						this.cancelledDelegationChildIds.has(childTaskId) ||

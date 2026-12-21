@@ -178,6 +178,51 @@ describe("subtask return production contract (#2677)", () => {
 		await fs.rm(storage, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 })
 	})
 
+	it.each(["open", "resume current"] as const)(
+		"rejects a stale history %s before scheduling a foreign task",
+		async (entry) => {
+			const target = entry === "open" ? "parent" : child.taskId
+			const historyFile = path.join(storage, "tasks", target, GlobalFileNames.historyItem)
+			const before = savedCompletion(storage)
+			const stale = provider.taskHistoryStore.get(target)!
+			const foreign = JSON.stringify({ ...stale, engine: "kernel" })
+			await fs.writeFile(historyFile, foreign)
+			const schedule = vi.spyOn(provider["taskScheduler"], "schedule")
+			const evict = vi.spyOn(provider, "evictCurrentTask")
+
+			const result = entry === "open" ? provider.showTaskWithId(target) : provider.restartTaskIfCurrent(child)
+			await expect(result).rejects.toThrow("rejected a write")
+
+			expect(provider.getCurrentTask()).toBe(child)
+			expect(evict).not.toHaveBeenCalled()
+			expect(schedule).not.toHaveBeenCalled()
+			expect(await fs.readFile(historyFile, "utf8")).toBe(foreign)
+			const after = savedCompletion(storage)
+			expect(after.ui).toBe(before.ui)
+			expect(after.api).toBe(before.api)
+		},
+	)
+
+	it("rechecks ownership if the task changes owner while queued for resume", async () => {
+		const record = history("queued", { workspace: storage })
+		await provider.taskHistoryStore.upsert(record)
+		let admit: (() => Promise<void>) | undefined
+		vi.spyOn(provider["taskScheduler"], "schedule").mockImplementation(async (_task, run) => {
+			admit = run
+		})
+		const restored = await provider.createTaskWithHistoryItem(record)
+		const run = vi.spyOn(restored, "run").mockResolvedValue(undefined)
+		const historyPath = path.join(storage, "tasks", record.id, GlobalFileNames.historyItem)
+		const foreign = JSON.stringify({ ...record, engine: "kernel" })
+		await fs.writeFile(historyPath, foreign)
+		if (!admit) throw new Error("Expected a scheduled resume")
+
+		await expect(admit()).rejects.toThrow("rejected a write")
+
+		expect(run).not.toHaveBeenCalled()
+		expect(await fs.readFile(historyPath, "utf8")).toBe(foreign)
+	})
+
 	it("writes the legacy engine through the provider's store", async () => {
 		const file = path.join(storage, "tasks", "parent", GlobalFileNames.historyItem)
 		const persisted: unknown = JSON.parse(await fs.readFile(file, "utf8"))
