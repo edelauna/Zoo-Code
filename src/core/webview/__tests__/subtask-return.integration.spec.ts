@@ -187,12 +187,24 @@ describe("subtask return production contract (#2677)", () => {
 		expect(persisted).toMatchObject({ engine: "legacy" })
 	})
 
-	it("treats a child already removed by a parent cascade as deleted", async () => {
-		await expect(provider.deleteTaskWithId("parent")).resolves.toBe(true)
-		await expect(provider.deleteTaskWithId(child.taskId)).resolves.toBe(true)
-		const dir = path.join(storage, "tasks", child.taskId)
-		await expect(fs.access(dir)).rejects.toMatchObject({ code: "ENOENT" })
-	})
+	it.each(["parent first", "child first", "overlapping requests"] as const)(
+		"handles both selected tasks without recreating directories: %s",
+		async (order) => {
+			if (order === "overlapping requests") {
+				await expect(
+					Promise.all([provider.deleteTaskWithId("parent"), provider.deleteTaskWithId(child.taskId)]),
+				).resolves.toEqual([true, true])
+			} else {
+				const first = order === "parent first" ? "parent" : child.taskId
+				const second = first === "parent" ? child.taskId : "parent"
+				await expect(provider.deleteTaskWithId(first)).resolves.toBe(true)
+				await expect(provider.deleteTaskWithId(second)).resolves.toBe(true)
+			}
+			for (const id of ["parent", child.taskId]) {
+				await expect(fs.access(path.join(storage, "tasks", id))).rejects.toMatchObject({ code: "ENOENT" })
+			}
+		},
+	)
 
 	it("reports an absent history with retained files as incomplete deletion", async () => {
 		const dir = path.join(storage, "tasks", child.taskId)

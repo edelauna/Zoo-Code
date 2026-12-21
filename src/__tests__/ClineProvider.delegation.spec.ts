@@ -1254,6 +1254,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 			handleModeSwitch: vi.fn().mockResolvedValue(undefined),
 			// The real provider deletion path consumes the store's rejected IDs.
 			deleteTaskWithId: ClineProvider.prototype.deleteTaskWithId,
+			getTaskHistoryItem: vi.fn().mockReturnValue(childItem),
 			taskTitleService: { cancel: vi.fn() },
 			createTaskWithHistoryItem,
 			log: vi.fn(),

@@ -2866,34 +2866,30 @@ export class ClineProvider
 
 	// this function deletes a task from task history, and deletes its checkpoints and delete the task folder
 	// If the task has subtasks (childIds), they will also be deleted recursively
-	async deleteTaskWithId(id: string, cascadeSubtasks: boolean = true): Promise<boolean> {
+	deleteTaskWithId(id: string, cascadeSubtasks: boolean = true): Promise<boolean> {
+		return ClineProvider.prototype.enqueueHistoryTaskTransition.call<
+			ClineProvider,
+			[() => Promise<boolean>],
+			Promise<boolean>
+		>(this, () => ClineProvider.prototype.deleteTaskWithIdUnlocked.call(this, id, cascadeSubtasks))
+	}
+
+	private async deleteTaskWithIdUnlocked(id: string, cascadeSubtasks: boolean): Promise<boolean> {
 		try {
-			await this.getTaskWithId(id)
+			if (!this.getTaskHistoryItem(id)) throw new Error("Task not found")
 
 			// Collect all task IDs to delete (parent + all subtasks)
 			const allIdsToDelete: string[] = [id]
 			const cascadeParents = new Map<string, string>()
 
 			if (cascadeSubtasks) {
-				// Recursively collect all child IDs
-				const collectChildIds = async (taskId: string): Promise<void> => {
-					try {
-						const { historyItem: item } = await this.getTaskWithId(taskId)
-						if (item.childIds && item.childIds.length > 0) {
-							for (const childId of item.childIds) {
-								if (childId === id || cascadeParents.has(childId)) continue
-								cascadeParents.set(childId, taskId)
-								allIdsToDelete.push(childId)
-								await collectChildIds(childId)
-							}
-						}
-					} catch {
-						// Child task may already be deleted or not found, continue
-						console.log(`[deleteTaskWithId] child task ${taskId} not found, skipping`)
+				for (const taskId of allIdsToDelete) {
+					for (const childId of this.getTaskHistoryItem(taskId)?.childIds ?? []) {
+						if (childId === id || cascadeParents.has(childId)) continue
+						cascadeParents.set(childId, taskId)
+						allIdsToDelete.push(childId)
 					}
 				}
-
-				await collectChildIds(id)
 			}
 
 			// Stop a live task before deleting its history so its final save cannot recreate the record.
@@ -2954,6 +2950,7 @@ export class ClineProvider
 					await fs.rm(dirPath, { recursive: true, force: true })
 					console.log(`[deleteTaskWithId${taskId}] removed task directory`)
 				} catch (error) {
+					completed = false
 					console.error(
 						`[deleteTaskWithId${taskId}] failed to remove task directory: ${error instanceof Error ? error.message : String(error)}`,
 					)

@@ -316,6 +316,13 @@ export class TaskHistoryStore {
 					rejected.add(taskId)
 					continue
 				}
+				if (!(await this.hasTaskFiles(taskId))) {
+					rejected.add(taskId)
+					cacheChanged = this.cache.delete(taskId) || cacheChanged
+					this.taskFileMtimes.delete(taskId)
+					continue
+				}
+
 				let missing = false
 				try {
 					const filePath = await this.getTaskFilePath(taskId)
