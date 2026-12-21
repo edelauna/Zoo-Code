@@ -7,7 +7,8 @@
 \* Cost: one parent, one child and two engines. When inheritance holds, this model
 \* states the pair-write owner check but cannot reach a mixed-owner pair.
 \* Findings: independent child routing permits foreign interruption and stranding.
-\* Review ratchet: covered 0, added 0, gap 0.
+\* check.sh: 8 safe states; Broken violates NoForeignInterrupt and Strand violates NotStranded.
+\* Review ratchet for #82: covered 0, added 0, gap 0.
 EXTENDS Naturals
 CONSTANT BROKEN
 VARIABLES flipRoute, owner, status, lRun, dRun, dAlive

@@ -6,7 +6,9 @@
    Expected: copying the parent preserves ACP origin and historical absent kind.
    Cost: one parent, one child and optional metadata.
    Findings: either independent default admits an identity mismatch.
-   Review ratchet: covered 0, added 2, gap 0. *)
+   The merge and resume paths are covered by separate tests.
+   check.sh: 12 safe states; IndependentOrigin and IndependentKind violate their matching invariant.
+   Review ratchet for #82: covered 0, added 2, gap 0. *)
 CONSTANT Mode
 VARIABLES parentOrigin, parentKind, childOrigin, childKind, created
 vars == <<parentOrigin, parentKind, childOrigin, childKind, created>>

@@ -178,10 +178,14 @@ describe("subtask return production contract (#2677)", () => {
 		await fs.rm(storage, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 })
 	})
 
-	it("inherits the persisted parent origin and kind when it creates a child", async () => {
+	it.each([
+		{ identity: { origin: "acp", kind: "vscode-top-level" }, origin: "acp", kind: "vscode-top-level" },
+		{ identity: { origin: "acp" }, origin: "acp", kind: undefined },
+		{ identity: {}, origin: "ide", kind: undefined },
+	] as const)("inherits persisted parent metadata: $identity", async ({ identity, origin, kind }) => {
 		const parentRecord = provider.taskHistoryStore.get(child.taskId)!
 		const file = path.join(storage, "tasks", child.taskId, GlobalFileNames.historyItem)
-		await fs.writeFile(file, JSON.stringify({ ...parentRecord, origin: "acp", kind: "vscode-top-level" }))
+		await fs.writeFile(file, JSON.stringify({ ...parentRecord, ...identity }))
 		vi.spyOn(Task.prototype, "run").mockResolvedValue(undefined)
 
 		const delegated = await provider.delegateParentAndOpenChild({
@@ -193,12 +197,10 @@ describe("subtask return production contract (#2677)", () => {
 		await expect(delegated["saveClineMessages"]()).resolves.toBe(true)
 
 		const childFile = path.join(storage, "tasks", delegated.taskId, GlobalFileNames.historyItem)
-		expect(JSON.parse(await fs.readFile(childFile, "utf8"))).toMatchObject({
-			parentTaskId: child.taskId,
-			engine: "legacy",
-			origin: "acp",
-			kind: "vscode-top-level",
-		})
+		const childRecord: unknown = JSON.parse(await fs.readFile(childFile, "utf8"))
+		expect(childRecord).toMatchObject({ parentTaskId: child.taskId, engine: "legacy", origin })
+		if (kind === undefined) expect(childRecord).not.toHaveProperty("kind")
+		else expect(childRecord).toHaveProperty("kind", kind)
 	})
 
 	it.each(["foreign", "missing"] as const)(
@@ -210,6 +212,8 @@ describe("subtask return production contract (#2677)", () => {
 			if (parentState === "foreign") await fs.writeFile(file, foreignRecord)
 			else await fs.unlink(file)
 			const createTask = vi.spyOn(provider, "createTask")
+			const flush = vi.spyOn(child, "flushPendingToolResultsToHistory")
+			const close = vi.spyOn(provider, "removeClineFromStack")
 			const taskDirs = (await fs.readdir(path.join(storage, "tasks"))).sort()
 
 			await expect(
@@ -222,6 +226,9 @@ describe("subtask return production contract (#2677)", () => {
 			).rejects.toThrow(parentState === "foreign" ? "rejected a write" : "missing from history")
 
 			expect(createTask).not.toHaveBeenCalled()
+			expect(flush).not.toHaveBeenCalled()
+			expect(close).not.toHaveBeenCalled()
+			expect(provider.getCurrentTask()).toBe(child)
 			expect((await fs.readdir(path.join(storage, "tasks"))).sort()).toEqual(taskDirs)
 			if (parentState === "foreign") expect(await fs.readFile(file, "utf8")).toBe(foreignRecord)
 			else await expect(fs.access(file)).rejects.toMatchObject({ code: "ENOENT" })
